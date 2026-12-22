@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local PDF & Image Merger, Splitter, Rotator & Compressor</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+  <style>
+    :root {
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --secondary: #0f172a;
+      --secondary-hover: #1e293b;
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --danger: #ef4444;
+      --success: #16a34a;
+      --success-hover: #15803d;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html { width: 100%; overflow-x: hidden; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; overflow-x: hidden; }
+    @media (max-width: 600px) { body { padding: 12px; } header h1 { font-size: 1.3rem; } .toolbar button, .action-bar button { flex: 1 1 auto; justify-content: center; } }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header { margin-bottom: 20px; }
+    header h1 { margin: 0 0 6px; font-size: 1.6rem; }
+    header p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      background: var(--surface); padding: 14px; border-radius: 10px;
+      border: 1px solid var(--border); margin-bottom: 16px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+    button, select, input[type="text"], input[type="number"] {
+      padding: 8px 14px; border-radius: 7px; border: 1px solid var(--border);
+      font-size: 0.9rem; background: var(--surface); color: var(--text);
+    }
+    button { cursor: pointer; font-weight: 500; transition: all 0.15s; display: inline-flex; align-items: center; gap: 6px; }
+    button:hover { background: #f1f5f9; }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    button.primary:hover { background: var(--primary-hover); }
+    button.preview-btn { background: #0284c7; color: #fff; border-color: #0284c7; }
+    button.preview-btn:hover { background: #0369a1; }
+    button.success-btn { background: var(--success); color: #fff; border-color: var(--success); }
+    button.success-btn:hover { background: var(--success-hover); }
+    button.danger { color: var(--danger); border-color: #fecaca; }
+    button.danger:hover { background: #fef2f2; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Dropzone */
+    .dropzone {
+      border: 2px dashed #94a3b8; border-radius: 12px; padding: 32px 20px;
+      text-align: center; background: var(--surface); cursor: pointer;
+      transition: all 0.2s; margin-bottom: 20px;
+    }
+    .dropzone.dragover { border-color: var(--primary); background: #eff6ff; }
+    .dropzone strong { display: block; font-size: 1.05rem; margin-bottom: 4px; }
+    .dropzone span { color: var(--muted); font-size: 0.88rem; }
+
+    /* Grid */
+    .page-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 16px; margin-bottom: 24px; min-height: 80px;
+    }
+    .page-card {
+      background: var(--surface); border: 2px solid var(--border); border-radius: 10px;
+      padding: 10px; display: flex; flex-direction: column; align-items: center;
+      position: relative; user-select: none; transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .page-card.selected { border-color: var(--primary); background: #f8faff; }
+    .page-card.sortable-ghost { opacity: 0.4; }
+    .card-top {
+      width: 100%; display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 8px; z-index: 2;
+    }
+    .card-top input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; }
+    .card-actions { display: flex; gap: 4px; }
+    .icon-btn {
+      padding: 3px 7px; font-size: 0.8rem; border-radius: 5px;
+      background: #f1f5f9; border: 1px solid #cbd5e1; line-height: 1.2;
+    }
+    .icon-btn:hover { background: #e2e8f0; }
+    .icon-btn.del:hover { background: #fee2e2; color: var(--danger); border-color: #fca5a5; }
+
+    .thumb-box {
+      width: 100%; height: 175px; display: flex; align-items: center; justify-content: center;
+      background: #f1f5f9; border-radius: 6px; overflow: hidden; cursor: zoom-in;
+      position: relative;
+    }
+    .thumb-box img {
+      max-width: 100%; max-height: 100%; object-fit: contain;
+      transition: transform 0.1s ease;
+    }
+    .rot-badge {
+      position: absolute; bottom: 4px; right: 4px; background: rgba(15, 23, 42, 0.78);
+      color: #fff; font-size: 0.7rem; padding: 2px 5px; border-radius: 4px;
+    }
+
+    /* Custom Rotation Slider inside Card */
+    .rot-slider-row {
+      width: 100%; display: flex; align-items: center; gap: 6px;
+      margin-top: 8px; padding: 4px 6px; background: #f8fafc;
+      border: 1px solid var(--border); border-radius: 6px;
+    }
+    .rot-slider-row input[type="range"] {
+      flex: 1; min-width: 0; margin: 0; cursor: pointer; accent-color: var(--primary);
+      height: 4px;
+    }
+    .rot-val {
+      font-size: 0.72rem; font-weight: 600; color: var(--text);
+      min-width: 34px; text-align: right; cursor: pointer;
+    }
+    .rot-val:hover { color: var(--primary); text-decoration: underline; }
+
+    .card-footer {
+      width: 100%; margin-top: 6px; text-align: center; font-size: 0.8rem;
+      color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .card-footer strong { color: var(--text); }
+
+    /* Controls Panel */
+    .panel {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px; margin-bottom: 20px;
+    }
+    .control-group { display: flex; flex-direction: column; gap: 6px; }
+    .control-group label { font-size: 0.85rem; font-weight: 600; color: var(--text); }
+    .hint { font-size: 0.78rem; color: var(--muted); }
+    .inline-input {
+      display: flex; align-items: center; gap: 8px; margin-top: 4px;
+    }
+    .inline-input input { flex: 1; min-width: 0; }
+    .inline-input span { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+
+    .action-bar {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      justify-content: space-between; background: var(--surface);
+      padding: 16px; border-radius: 12px; border: 1px solid var(--border);
+    }
+    .status-text { font-size: 0.9rem; color: var(--muted); font-weight: 500; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65);
+      display: none; align-items: center; justify-content: center; z-index: 1000; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--surface); border-radius: 12px; width: 100%; max-width: 900px;
+      max-height: 90vh; display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 20px 25px -5px rgba(0,0,0,0.2);
+    }
+    .modal-header {
+      padding: 14px 18px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal-body {
+      padding: 20px; overflow-y: auto; flex: 1; background: #e2e8f0;
+      display: flex; flex-direction: column; align-items: center; gap: 16px;
+    }
+    .modal-body img {
+      max-width: 100%; background: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+      border-radius: 4px;
+    }
+    .modal-footer {
+      padding: 12px 18px; border-top: 1px solid var(--border);
+      display: flex; justify-content: flex-end; gap: 10px; background: var(--surface);
+    }
+
+    @media print {
+      body * { visibility: hidden; }
+      #printArea, #printArea * { visibility: visible; }
+      #printArea { position: absolute; left: 0; top: 0; width: 100%; }
+      .print-page { page-break-after: always; display: flex; justify-content: center; align-items: center; height: 100vh; }
+      .print-page img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>PDF & Image Merger, Splitter, Rotator & Compressor</h1>
+    <p>Hold and drag any page to rearrange (or click thumbnail to zoom). Use 90° buttons or the custom angle slider per page, compress to target MB, print, or convert.</p>
+  </header>
+
+  <div class="toolbar">
+    <input type="file" id="fileInput" multiple accept=".pdf,image/*" style="display:none" />
+    <button class="primary" id="addFilesBtn">+ Add PDFs / Images</button>
+    <button id="selectAllBtn">Select All</button>
+    <button id="deselectAllBtn">Deselect All</button>
+    <button id="printBtn">Print PDF</button>
+    <button class="danger" id="clearAllBtn" style="margin-left:auto">Clear All</button>
+  </div>
+
+  <div class="dropzone" id="dropzone">
+    <strong>Click to select PDF or Image files, or drag and drop them here</strong>
+    <span>Supports PDF, PNG, JPEG, WEBP, GIF, BMP. Hold (220ms) and drag thumbnails to reorder without accidental scrolling.</span>
+  </div>
+
+  <div class="page-grid" id="pageGrid"></div>
+
+  <div class="panel">
+    <div class="control-group">
+      <label for="pageScope">Pages to Process</label>
+      <select id="pageScope">
+        <option value="all">All Pages (Current Order)</option>
+        <option value="selected">Selected / Checked Pages Only</option>
+        <option value="range">Custom Range (e.g. 1-3, 5)</option>
+      </select>
+      <input type="text" id="customRange" placeholder="e.g. 1-3, 5" style="display:none; margin-top:4px;" />
+    </div>
+
+    <div class="control-group">
+      <label for="outputMode">Output Mode</label>
+      <select id="outputMode">
+        <option value="merged">Single Combined File (Merged)</option>
+        <option value="split">Split into Individual Files (ZIP)</option>
+      </select>
+    </div>
+
+    <div class="control-group">
+      <label for="outputFormat">Output Format</label>
+      <select id="outputFormat">
+        <option value="pdf">PDF Document (.pdf)</option>
+        <option value="png">PNG Images (.png)</option>
+        <option value="jpeg">JPEG Images (.jpg)</option>
+        <option value="doc">Word Document (.doc)</option>
+      </select>
+    </div>
+
+    <div class="control-group" id="compressionGroup">
+      <label for="compressionLevel">PDF Compression / Quality</label>
+      <select id="compressionLevel">
+        <option value="none">None (Original Vector Quality)</option>
+        <option value="light">Light Compression (150 DPI, High Quality)</option>
+        <option value="medium" selected>Medium Compression (110 DPI, Balanced)</option>
+        <option value="high">High Compression (80 DPI, Smallest Size)</option>
+        <option value="custom_mb">Custom Target Size (Max MB)</option>
+      </select>
+      <div class="inline-input" id="targetMbWrapper" style="display:none;">
+        <input type="number" id="targetMbInput" min="0.05" max="500" step="0.05" value="2.0" placeholder="e.g. 2.0" />
+        <span>MB max</span>
+      </div>
+      <span class="hint" id="compressionHint">Compression shrinks large PDFs & images significantly.</span>
+    </div>
+  </div>
+
+  <div class="action-bar">
+    <div class="status-text" id="statusText">No pages loaded yet.</div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <button class="preview-btn" id="previewOutputBtn">Preview Output</button>
+      <button class="success-btn" id="downloadOutputBtn">Download Output</button>
+    </div>
+  </div>
+</div>
+
+<!-- Preview Modal -->
+<div class="modal-backdrop" id="previewModal">
+  <div class="modal">
+    <div class="modal-header">
+      <strong id="modalTitle">Output Preview</strong>
+      <button id="closeModalBtn">Close</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-footer">
+      <button id="modalPrintBtn">Print</button>
+      <button class="success-btn" id="modalDownloadBtn">Download Now</button>
+    </div>
+  </div>
+</div>
+
+<!-- Hidden Print Container -->
+<div id="printArea"></div>
+
+<script>
+  // Stop with a readable message instead of failing silently if a CDN library is blocked.
+  const missingLibraries = [
+    !window.pdfjsLib && 'PDF.js',
+    !window.PDFLib && 'PDF-Lib',
+    !window.JSZip && 'JSZip',
+    !window.Sortable && 'SortableJS'
+  ].filter(Boolean);
+  if (missingLibraries.length) {
+    document.body.innerHTML = '<div style="max-width:760px;margin:40px auto;padding:24px;font:16px/1.5 Arial,sans-serif;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:12px"><h2>PDF utility could not start</h2><p>These required libraries did not load: ' + missingLibraries.join(', ') + '.</p><p>Check your internet connection, CDN access, or browser content blockers, then reload this page.</p></div>';
+    throw new Error('Required libraries failed to load: ' + missingLibraries.join(', '));
+  }
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  // State: stores loaded PDFs and page objects
+  const pdfStore = new Map(); // fileId -> { name, arrayBuffer, pdfJsDoc }
+  let pages = []; // { id, fileId, fileName, type: 'pdf'|'image', pageIndex, rotation: -180..180 or 0..360, selected: true, thumbUrl, imgDataUrl }
+
+  const fileInput = document.getElementById('fileInput');
+  const dropzone = document.getElementById('dropzone');
+  const pageGrid = document.getElementById('pageGrid');
+  const statusText = document.getElementById('statusText');
+  const pageScope = document.getElementById('pageScope');
+  const customRange = document.getElementById('customRange');
+  const outputFormat = document.getElementById('outputFormat');
+  const compressionGroup = document.getElementById('compressionGroup');
+  const compressionLevel = document.getElementById('compressionLevel');
+  const targetMbWrapper = document.getElementById('targetMbWrapper');
+  const targetMbInput = document.getElementById('targetMbInput');
+  const compressionHint = document.getElementById('compressionHint');
+
+  // Initialize SortableJS with delay so normal mobile/touch scrolls don't accidentally drag pages
+  new Sortable(pageGrid, {
+    animation: 150,
+    delay: 220,
+    delayOnTouchOnly: true,
+    filter: 'input, button',
+    preventOnFilter: false,
+    ghostClass: 'sortable-ghost',
+    onEnd: (evt) => {
+      const [moved] = pages.splice(evt.oldIndex, 1);
+      pages.splice(evt.newIndex, 0, moved);
+      renderGrid();
+    }
+  });
+
+  // UI Listeners
+  document.getElementById('addFilesBtn').onclick = () => fileInput.click();
+  dropzone.onclick = () => fileInput.click();
+  dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add('dragover'); };
+  dropzone.ondragleave = () => dropzone.classList.remove('dragover');
+  dropzone.ondrop = (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+  };
+  fileInput.onchange = (e) => {
+    if (e.target.files.length) handleFiles(e.target.files);
+    fileInput.value = '';
+  };
+
+  pageScope.onchange = () => {
+    customRange.style.display = pageScope.value === 'range' ? 'block' : 'none';
+  };
+  outputFormat.onchange = () => {
+    compressionGroup.style.display = outputFormat.value === 'pdf' ? 'flex' : 'none';
+  };
+  compressionLevel.onchange = () => {
+    const isCustom = compressionLevel.value === 'custom_mb';
+    targetMbWrapper.style.display = isCustom ? 'flex' : 'none';
+    compressionHint.textContent = isCustom
+      ? 'Automatically tunes resolution & quality to fit under your target MB.'
+      : 'Compression shrinks large PDFs & images significantly.';
+  };
+
+  document.getElementById('selectAllBtn').onclick = () => {
+    pages.forEach(p => p.selected = true);
+    renderGrid();
+  };
+  document.getElementById('deselectAllBtn').onclick = () => {
+    pages.forEach(p => p.selected = false);
+    renderGrid();
+  };
+  document.getElementById('clearAllBtn').onclick = () => {
+    pages = [];
+    pdfStore.clear();
+    renderGrid();
+  };
+
+  function setStatus(msg) { statusText.textContent = msg; }
+
+  // Normalize angle to [-180, 180] for slider display
+  function normalizeAngle(deg) {
+    let a = ((deg % 360) + 360) % 360;
+    if (a > 180) a -= 360;
+    return a;
+  }
+
+  // Load PDFs & Images
+  async function handleFiles(fileList) {
+    setStatus('Loading files...');
+    for (const file of fileList) {
+      const fileId = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        try {
+          const arrayBuffer = await file.arrayBuffer();
+          const pdfJsDoc = await pdfjsLib.getDocument({ data: arrayBuffer.slice(0) }).promise;
+          pdfStore.set(fileId, { name: file.name, arrayBuffer, pdfJsDoc });
+
+          for (let i = 1; i <= pdfJsDoc.numPages; i++) {
+            const thumbUrl = await renderPdfPageToDataUrl(pdfJsDoc, i, 0.5, 'image/jpeg', 0.8);
+            pages.push({
+              id: Math.random().toString(36).slice(2),
+              fileId,
+              fileName: file.name,
+              type: 'pdf',
+              pageIndex: i,
+              rotation: 0,
+              selected: true,
+              thumbUrl
+            });
+          }
+        } catch (err) {
+          alert(`Could not read PDF "${file.name}": ${err.message}`);
+        }
+      } else if (file.type.startsWith('image/')) {
+        const imgDataUrl = await readFileAsDataUrl(file);
+        pages.push({
+          id: Math.random().toString(36).slice(2),
+          fileId,
+          fileName: file.name,
+          type: 'image',
+          pageIndex: 1,
+          rotation: 0,
+          selected: true,
+          thumbUrl: imgDataUrl,
+          imgDataUrl
+        });
+      }
+    }
+    renderGrid();
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Render a single PDF page to a canvas DataURL
+  async function renderPdfPageToDataUrl(pdfJsDoc, pageNum, scale = 1.5, mime = 'image/jpeg', quality = 0.85) {
+    const page = await pdfJsDoc.getPage(pageNum);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+
+    // White background so transparent/problematic PDF layers don't turn black
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    return canvas.toDataURL(mime, quality);
+  }
+
+  // Apply arbitrary rotation (-180 to 180 degrees) and optional downscaling via bounding-box canvas
+  function getRotatedDataUrl(dataUrl, rotation, mime = 'image/jpeg', quality = 0.85, imgScale = 1.0) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const rad = (rotation * Math.PI) / 180;
+        const targetW = Math.max(1, Math.round(img.width * imgScale));
+        const targetH = Math.max(1, Math.round(img.height * imgScale));
+
+        const absCos = Math.abs(Math.cos(rad));
+        const absSin = Math.abs(Math.sin(rad));
+        const outW = Math.max(1, Math.round(targetW * absCos + targetH * absSin));
+        const outH = Math.max(1, Math.round(targetW * absSin + targetH * absCos));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate(rad);
+        ctx.drawImage(img, -targetW / 2, -targetH / 2, targetW, targetH);
+        resolve(canvas.toDataURL(mime, quality));
+      };
+      img.src = dataUrl;
+    });
+  }
+
+  // Render thumbnail grid
+  function renderGrid() {
+    pageGrid.innerHTML = '';
+    if (!pages.length) {
+      setStatus('No pages loaded yet.');
+      return;
+    }
+    const selCount = pages.filter(p => p.selected).length;
+    setStatus(`${pages.length} page(s) loaded • ${selCount} selected`);
+
+    pages.forEach((p, idx) => {
+      const card = document.createElement('div');
+      card.className = `page-card ${p.selected ? 'selected' : ''}`;
+      card.dataset.id = p.id;
+
+      card.innerHTML = `
+        <div class="card-top">
+          <input type="checkbox" ${p.selected ? 'checked' : ''} title="Select page" />
+          <div class="card-actions">
+            <button class="icon-btn rot-ccw-btn" title="Rotate 90° counter-clockwise">↺</button>
+            <button class="icon-btn rot-cw-btn" title="Rotate 90° clockwise">↻</button>
+            <button class="icon-btn del del-btn" title="Remove page">✕</button>
+          </div>
+        </div>
+        <div class="thumb-box" title="Click to preview page">
+          <img src="${p.thumbUrl}" style="transform: rotate(${p.rotation}deg);" />
+          ${p.rotation !== 0 ? `<span class="rot-badge">${p.rotation}°</span>` : ''}
+        </div>
+        <div class="rot-slider-row" title="Drag slider for custom angle (-180° to +180°). Click angle to reset to 0°.">
+          <input type="range" class="rot-slider" min="-180" max="180" step="1" value="${p.rotation}" />
+          <span class="rot-val" title="Click to reset rotation to 0°">${p.rotation}°</span>
+        </div>
+        <div class="card-footer" title="${p.fileName} (Page ${p.pageIndex})">
+          <strong>#${idx + 1}</strong> • ${p.fileName}
+        </div>
+      `;
+
+      const imgEl = card.querySelector('.thumb-box img');
+      const sliderEl = card.querySelector('.rot-slider');
+      const valEl = card.querySelector('.rot-val');
+
+      // Checkbox toggle
+      card.querySelector('input[type="checkbox"]').onchange = (e) => {
+        p.selected = e.target.checked;
+        renderGrid();
+      };
+
+      // Rotate 90° counter-clockwise
+      card.querySelector('.rot-ccw-btn').onclick = (e) => {
+        e.stopPropagation();
+        p.rotation = normalizeAngle(p.rotation - 90);
+        renderGrid();
+      };
+
+      // Rotate 90° clockwise
+      card.querySelector('.rot-cw-btn').onclick = (e) => {
+        e.stopPropagation();
+        p.rotation = normalizeAngle(p.rotation + 90);
+        renderGrid();
+      };
+
+      // Custom angle slider (live smooth update without full DOM re-render while dragging)
+      sliderEl.oninput = (e) => {
+        e.stopPropagation();
+        p.rotation = parseInt(e.target.value, 10) || 0;
+        imgEl.style.transform = `rotate(${p.rotation}deg)`;
+        valEl.textContent = `${p.rotation}°`;
+        let badge = card.querySelector('.rot-badge');
+        if (p.rotation === 0) {
+          if (badge) badge.remove();
+        } else {
+          if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'rot-badge';
+            card.querySelector('.thumb-box').appendChild(badge);
+          }
+          badge.textContent = `${p.rotation}°`;
+        }
+      };
+
+      // Click angle readout to reset to 0°
+      valEl.onclick = (e) => {
+        e.stopPropagation();
+        p.rotation = 0;
+        renderGrid();
+      };
+
+      // Remove page
+      card.querySelector('.del-btn').onclick = (e) => {
+        e.stopPropagation();
+        pages.splice(idx, 1);
+        renderGrid();
+      };
+
+      // Single-page zoom preview
+      card.querySelector('.thumb-box').onclick = async () => {
+        const rotated = await renderFinalPageImage(p, 1.8, 'image/jpeg', 0.9);
+        openModal(`Page #${idx + 1} — ${p.fileName} (${p.rotation}°)`, [rotated], false);
+      };
+
+      pageGrid.appendChild(card);
+    });
+  }
+
+  // Filter pages based on user selection
+  function getTargetPages() {
+    if (!pages.length) return [];
+    const scope = pageScope.value;
+    if (scope === 'all') return [...pages];
+    if (scope === 'selected') return pages.filter(p => p.selected);
+    if (scope === 'range') {
+      const indices = new Set();
+      const parts = customRange.value.split(',');
+      for (const part of parts) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        if (trimmed.includes('-')) {
+          const [start, end] = trimmed.split('-').map(Number);
+          if (start && end) {
+            for (let i = Math.min(start, end); i <= Math.max(start, end); i++) {
+              if (i >= 1 && i <= pages.length) indices.add(i - 1);
+            }
+          }
+        } else {
+          const num = Number(trimmed);
+          if (num >= 1 && num <= pages.length) indices.add(num - 1);
+        }
+      }
+      return Array.from(indices).sort((a, b) => a - b).map(i => pages[i]);
+    }
+    return [];
+  }
+
+  // Produce a flattened, rotated image DataURL for a page at desired resolution/quality
+  async function renderFinalPageImage(pageObj, scale = 1.5, mime = 'image/jpeg', quality = 0.85) {
+    if (pageObj.type === 'pdf') {
+      const stored = pdfStore.get(pageObj.fileId);
+      const rawUrl = await renderPdfPageToDataUrl(stored.pdfJsDoc, pageObj.pageIndex, scale, mime, quality);
+      return await getRotatedDataUrl(rawUrl, pageObj.rotation, mime, quality, 1.0);
+    } else {
+      const imgScale = Math.min(1.0, scale / 2.0);
+      return await getRotatedDataUrl(pageObj.imgDataUrl, pageObj.rotation, mime, quality, imgScale);
+    }
+  }
+
+  // Compression settings mapping
+  function getCompressionParams() {
+    const level = compressionLevel.value;
+    if (level === 'light') return { scale: 2.0, quality: 0.85 };   // ~150 DPI
+    if (level === 'medium') return { scale: 1.5, quality: 0.65 };  // ~110 DPI
+    if (level === 'high') return { scale: 1.1, quality: 0.45 };    // ~80 DPI
+    if (level === 'custom_mb') return { customMb: parseFloat(targetMbInput.value) || 2.0 };
+    return null; // 'none' -> lossless vector merge
+  }
+
+  // Build PDF with explicit scale and JPEG quality
+  async function buildCompressedPdfWithParams(targetPages, scale, quality) {
+    const { PDFDocument } = PDFLib;
+    const outPdf = await PDFDocument.create();
+    for (const p of targetPages) {
+      const jpegDataUrl = await renderFinalPageImage(p, scale, 'image/jpeg', quality);
+      const jpgBytes = await fetch(jpegDataUrl).then(r => r.arrayBuffer());
+      const embeddedImg = await outPdf.embedJpg(jpgBytes);
+      const page = outPdf.addPage([embeddedImg.width, embeddedImg.height]);
+      page.drawImage(embeddedImg, { x: 0, y: 0, width: embeddedImg.width, height: embeddedImg.height });
+    }
+    return await outPdf.save({ useObjectStreams: true });
+  }
+
+  // Build PDF bytes for a given list of pages (handles None, Presets, and Custom Target MB)
+  async function buildPdfBytes(targetPages) {
+    const { PDFDocument, degrees } = PDFLib;
+    const comp = getCompressionParams();
+
+    // Case 1: Custom Target MB Size
+    if (comp && comp.customMb) {
+      const targetBytes = Math.max(0.05, comp.customMb) * 1024 * 1024;
+      const presets = [
+        { scale: 2.2, quality: 0.90 },
+        { scale: 2.0, quality: 0.80 },
+        { scale: 1.7, quality: 0.72 },
+        { scale: 1.5, quality: 0.62 },
+        { scale: 1.3, quality: 0.52 },
+        { scale: 1.1, quality: 0.45 },
+        { scale: 0.95, quality: 0.38 },
+        { scale: 0.80, quality: 0.32 },
+        { scale: 0.65, quality: 0.26 },
+        { scale: 0.50, quality: 0.22 }
+      ];
+
+      let bestBytes = null;
+      for (let i = 0; i < presets.length; i++) {
+        const { scale, quality } = presets[i];
+        setStatus(`Optimizing to fit under ${comp.customMb} MB (pass ${i + 1}/${presets.length})...`);
+        const candidateBytes = await buildCompressedPdfWithParams(targetPages, scale, quality);
+        bestBytes = candidateBytes;
+        if (candidateBytes.byteLength <= targetBytes) {
+          break;
+        }
+      }
+      return bestBytes;
+    }
+
+    // Case 2: None (Lossless) or Fixed Preset
+    const outPdf = await PDFDocument.create();
+    const loadedSourceDocs = new Map();
+
+    for (const p of targetPages) {
+      const isRightAngle = ((p.rotation % 90) + 90) % 90 === 0;
+      if (!comp && p.type === 'pdf' && isRightAngle) {
+        // Lossless vector merge + 90° multiple rotation
+        if (!loadedSourceDocs.has(p.fileId)) {
+          const rawBytes = pdfStore.get(p.fileId).arrayBuffer;
+          loadedSourceDocs.set(p.fileId, await PDFDocument.load(rawBytes, { ignoreEncryption: true }));
+        }
+        const srcDoc = loadedSourceDocs.get(p.fileId);
+        const [copiedPage] = await outPdf.copyPages(srcDoc, [p.pageIndex - 1]);
+        const existingAngle = copiedPage.getRotation().angle || 0;
+        const normalized360 = (((existingAngle + p.rotation) % 360) + 360) % 360;
+        copiedPage.setRotation(degrees(normalized360));
+        outPdf.addPage(copiedPage);
+      } else {
+        // Compressed PDF, custom arbitrary angle, or Image page
+        const scale = comp ? comp.scale : 2.0;
+        const quality = comp ? comp.quality : 0.92;
+        const jpegDataUrl = await renderFinalPageImage(p, scale, 'image/jpeg', quality);
+        const jpgBytes = await fetch(jpegDataUrl).then(r => r.arrayBuffer());
+        const embeddedImg = await outPdf.embedJpg(jpgBytes);
+        const page = outPdf.addPage([embeddedImg.width, embeddedImg.height]);
+        page.drawImage(embeddedImg, { x: 0, y: 0, width: embeddedImg.width, height: embeddedImg.height });
+      }
+    }
+    return await outPdf.save({ useObjectStreams: true });
+  }
+
+  // Build Word (.doc) HTML blob with embedded rotated images
+  async function buildWordBlob(targetPages) {
+    let htmlParts = [
+      `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>`,
+      `<head><meta charset='utf-8'><title>Exported Document</title></head><body>`
+    ];
+    for (let i = 0; i < targetPages.length; i++) {
+      const imgUrl = await renderFinalPageImage(targetPages[i], 1.5, 'image/jpeg', 0.85);
+      htmlParts.push(`<div style="text-align:center; page-break-after:${i < targetPages.length - 1 ? 'always' : 'auto'};">`);
+      htmlParts.push(`<img src="${imgUrl}" style="max-width:100%; height:auto;" /></div>`);
+    }
+    htmlParts.push(`</body></html>`);
+    return new Blob([htmlParts.join('')], { type: 'application/msword' });
+  }
+
+  // Trigger Download
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1048576).toFixed(2) + ' MB';
+  }
+
+  // Main Export Handler
+  async function processAndDownload() {
+    const targetPages = getTargetPages();
+    if (!targetPages.length) return alert('Please select at least one page to process.');
+
+    const mode = document.getElementById('outputMode').value;
+    const format = outputFormat.value;
+    setStatus('Processing output... Please wait.');
+
+    try {
+      if (mode === 'merged') {
+        if (format === 'pdf') {
+          const pdfBytes = await buildPdfBytes(targetPages);
+          const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+          triggerDownload(blob, 'merged-output.pdf');
+          setStatus(`Done! Downloaded merged-output.pdf (${formatBytes(blob.size)})`);
+        } else if (format === 'doc') {
+          const blob = await buildWordBlob(targetPages);
+          triggerDownload(blob, 'merged-document.doc');
+          setStatus(`Done! Downloaded merged-document.doc (${formatBytes(blob.size)})`);
+        } else {
+          const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+          const ext = format === 'png' ? 'png' : 'jpg';
+          if (targetPages.length === 1) {
+            const dataUrl = await renderFinalPageImage(targetPages[0], 2.0, mime, 0.9);
+            const blob = await fetch(dataUrl).then(r => r.blob());
+            triggerDownload(blob, `page-1.${ext}`);
+            setStatus(`Done! Downloaded page-1.${ext}`);
+          } else {
+            const zip = new JSZip();
+            for (let i = 0; i < targetPages.length; i++) {
+              const dataUrl = await renderFinalPageImage(targetPages[i], 2.0, mime, 0.9);
+              const base64 = dataUrl.split(',')[1];
+              zip.file(`page-${i + 1}.${ext}`, base64, { base64: true });
+            }
+            const zipBlob = await zip.generateAsync({ type: 'blob' });
+            triggerDownload(zipBlob, `pages-${ext}.zip`);
+            setStatus(`Done! Downloaded pages-${ext}.zip`);
+          }
+        }
+      } else {
+        // Split mode -> ZIP of individual files
+        const zip = new JSZip();
+        for (let i = 0; i < targetPages.length; i++) {
+          const single = [targetPages[i]];
+          if (format === 'pdf') {
+            const pdfBytes = await buildPdfBytes(single);
+            zip.file(`page-${i + 1}.pdf`, pdfBytes);
+          } else if (format === 'doc') {
+            const docBlob = await buildWordBlob(single);
+            zip.file(`page-${i + 1}.doc`, docBlob);
+          } else {
+            const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+            const ext = format === 'png' ? 'png' : 'jpg';
+            const dataUrl = await renderFinalPageImage(targetPages[i], 2.0, mime, 0.9);
+            zip.file(`page-${i + 1}.${ext}`, dataUrl.split(',')[1], { base64: true });
+          }
+        }
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        triggerDownload(zipBlob, `split-pages-${format}.zip`);
+        setStatus(`Done! Downloaded split-pages-${format}.zip (${formatBytes(zipBlob.size)})`);
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error generating output: ' + err.message);
+      setStatus('Error during processing.');
+    }
+  }
+
+  // Preview Output Modal
+  const previewModal = document.getElementById('previewModal');
+  const modalBody = document.getElementById('modalBody');
+
+  function openModal(title, imgUrls, showDownload = true) {
+    document.getElementById('modalTitle').textContent = title;
+    document.getElementById('modalDownloadBtn').style.display = showDownload ? 'inline-flex' : 'none';
+    modalBody.innerHTML = '';
+    imgUrls.forEach((url, idx) => {
+      const img = document.createElement('img');
+      img.src = url;
+      img.title = `Page ${idx + 1}`;
+      modalBody.appendChild(img);
+    });
+    previewModal.classList.add('open');
+  }
+
+  document.getElementById('closeModalBtn').onclick = () => previewModal.classList.remove('open');
+  document.getElementById('modalDownloadBtn').onclick = () => {
+    previewModal.classList.remove('open');
+    processAndDownload();
+  };
+
+  document.getElementById('previewOutputBtn').onclick = async () => {
+    const targetPages = getTargetPages();
+    if (!targetPages.length) return alert('Please select at least one page to preview.');
+    setStatus('Generating preview...');
+    const comp = getCompressionParams();
+    const scale = (comp && comp.scale) ? Math.min(comp.scale, 1.4) : 1.4;
+    const quality = (comp && comp.quality) ? comp.quality : 0.85;
+
+    const urls = [];
+    for (const p of targetPages) {
+      urls.push(await renderFinalPageImage(p, scale, 'image/jpeg', quality));
+    }
+    setStatus('Preview ready.');
+    openModal(`Output Preview (${targetPages.length} page${targetPages.length > 1 ? 's' : ''})`, urls, true);
+  };
+
+  document.getElementById('downloadOutputBtn').onclick = processAndDownload;
+
+  // Print Handler
+  async function printTargetPages() {
+    const targetPages = getTargetPages();
+    if (!targetPages.length) return alert('Please select at least one page to print.');
+    setStatus('Preparing pages for print...');
+    const printArea = document.getElementById('printArea');
+    printArea.innerHTML = '';
+
+    for (const p of targetPages) {
+      const url = await renderFinalPageImage(p, 1.8, 'image/jpeg', 0.9);
+      const div = document.createElement('div');
+      div.className = 'print-page';
+      div.innerHTML = `<img src="${url}" />`;
+      printArea.appendChild(div);
+    }
+    setStatus('Opening print dialog...');
+    setTimeout(() => window.print(), 300);
+  }
+
+  document.getElementById('printBtn').onclick = printTargetPages;
+  document.getElementById('modalPrintBtn').onclick = () => {
+    previewModal.classList.remove('open');
+    printTargetPages();
+  };
+</script>
+</body>
+</html>
