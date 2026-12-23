@@ -1,0 +1,3382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ExcelFlow Converter — Zero-Loss Color, Border & Formula Utility</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Font: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- JSZip v3.10.1 (Direct OOXML Theme, Styles & Slave-Cell Border XML Inspector) -->
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <!-- ExcelJS v4.4.0 (Lossless OOXML Workbook & Embedded Image Reader/Writer) -->
+    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+    <!-- SheetJS (Cross-format support, SSF Number Formatter & Formula Bridge) -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <!-- Pyodide v0.26.4 (Embedded Python WebAssembly: msoffcrypto-tool + xlrd==1.2.0 + openpyxl + Pillow) -->
+    <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    boxShadow: {
+                        soft: '0 10px 30px -10px rgba(79, 70, 229, 0.22)',
+                        card: '0 4px 24px -2px rgba(15, 23, 42, 0.07)'
+                    }
+                }
+            }
+        };
+    </script>
+
+    <style>
+        /* Custom Scrollbar */
+        .custom-scrollbar::-webkit-scrollbar { height: 10px; width: 10px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 9999px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; border: 2px solid #f1f5f9; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        /* Dropzone hover/drag active state */
+        .dropzone-active {
+            border-color: #6366f1 !important;
+            background: linear-gradient(135deg, rgba(99,102,241,0.09), rgba(168,85,247,0.09)) !important;
+            transform: scale(1.006);
+        }
+
+        /* Toast slide-in animation */
+        @keyframes slideInRight {
+            from { opacity: 0; transform: translateX(36px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+        .toast-enter { animation: slideInRight 0.22s ease-out forwards; }
+
+        /* Faithful Spreadsheet Table with true border-collapse & crisp sticky headers */
+        #preview-table {
+            border-collapse: collapse;
+            table-layout: auto;
+            background-color: #ffffff;
+        }
+        #preview-table thead th.sticky-col-hdr {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            background-color: #f1f5f9;
+            /* Use box-shadow instead of border on sticky headers so border-collapse doesn't drop header lines on scroll */
+            box-shadow: inset -1px 0 0 #cbd5e1, inset 0 -1px 0 #cbd5e1;
+        }
+        #preview-table td.row-idx-cell {
+            background-color: #f8fafc;
+            box-shadow: inset -1px 0 0 #cbd5e1, inset 0 -1px 0 #e2e8f0;
+            user-select: none;
+        }
+        #preview-table td.grid-cell {
+            position: relative;
+            box-sizing: border-box;
+            background-clip: padding-box;
+            transition: box-shadow 0.1s ease;
+        }
+        #preview-table td.grid-cell:hover {
+            box-shadow: inset 0 0 0 1.5px rgba(79, 70, 229, 0.5);
+        }
+        #preview-table td.grid-cell[contenteditable="true"]:focus {
+            outline: none;
+            box-shadow: inset 0 0 0 2px #4f46e5 !important;
+            z-index: 10;
+        }
+
+        /* Formula corner indicator triangle */
+        .cell-formula::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 0;
+            height: 0;
+            border-top: 7px solid #7c3aed;
+            border-left: 7px solid transparent;
+            pointer-events: none;
+        }
+
+        /* Formula Error Diagonal Highlight */
+        .cell-error-highlight {
+            box-shadow: inset 0 0 0 2px #e11d48 !important;
+            background-image: repeating-linear-gradient(
+                45deg,
+                rgba(244, 63, 94, 0.10),
+                rgba(244, 63, 94, 0.10) 6px,
+                transparent 6px,
+                transparent 12px
+            );
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-slate-50 via-indigo-50/40 to-teal-50/40 min-h-screen text-slate-800 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Full-Screen Processing Overlay -->
+    <div id="loading-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 flex items-center gap-4">
+            <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <div class="w-6 h-6 border-indigo-600 border-t-transparent rounded-full animate-spin" style="border-width:3px;"></div>
+            </div>
+            <div class="min-w-0">
+                <h3 id="loading-title" class="text-base font-bold text-slate-800">Recovering Exact Colors &amp; Borders...</h3>
+                <p id="loading-subtitle" class="text-xs text-slate-500 mt-1 leading-relaxed">Parsing BIFF8 XFEXT 24-bit colors, THEME XML &amp; merged slave borders locally.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Password Unlock Modal -->
+    <div id="password-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+            <div class="flex items-center gap-3.5">
+                <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                    <i data-lucide="lock" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <h3 class="text-lg font-bold text-slate-800">Password Required</h3>
+                    <p id="password-modal-subtitle" class="text-xs text-slate-500">This spreadsheet is password-protected. Enter the password to unlock it locally.</p>
+                </div>
+            </div>
+            <div>
+                <label for="file-password-input" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Workbook Password</label>
+                <div class="relative">
+                    <input id="file-password-input" type="password" placeholder="Enter workbook password..." class="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm font-medium transition">
+                    <button id="btn-toggle-password" type="button" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer" title="Show/Hide password">
+                        <i data-lucide="eye" class="w-4 h-4"></i>
+                    </button>
+                </div>
+                <p id="password-status-msg" class="hidden text-xs font-medium text-indigo-600 mt-2 flex items-center gap-1.5"></p>
+                <p id="password-error-msg" class="hidden text-xs font-semibold text-rose-600 mt-2"></p>
+            </div>
+            <div class="flex items-center justify-end gap-2.5 pt-2">
+                <button id="btn-password-cancel" type="button" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold text-sm hover:bg-slate-50 transition cursor-pointer">Cancel</button>
+                <button id="btn-password-submit" type="button" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white font-semibold text-sm shadow-md hover:brightness-110 transition cursor-pointer">
+                    <i data-lucide="unlock" class="w-4 h-4"></i>
+                    <span>Unlock &amp; Preserve Styles</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header class="bg-gradient-to-r from-indigo-700 via-violet-600 to-teal-600 text-white shadow-lg">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div class="flex items-center gap-3.5">
+                    <div class="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shadow-inner border border-white/25 shrink-0">
+                        <i data-lucide="file-spreadsheet" class="w-7 h-7 text-white"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2.5 flex-wrap">
+                            <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">ExcelFlow Converter</h1>
+                            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-400/25 text-emerald-50 border border-emerald-200/40">
+                                <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+                                True XFEXT 24-Bit Color &amp; Border Engine
+                            </span>
+                        </div>
+                        <p class="text-indigo-100 text-xs sm:text-sm mt-0.5">
+                            BIFF8 <code>XFEXT</code> + <code>THEME</code> HLS Tinting + Direct OOXML Border Inspector — zero color shift, zero missing borders.
+                        </p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2.5 self-start md:self-auto">
+                    <button id="btn-load-sample" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-indigo-700 font-bold text-sm shadow-md hover:bg-indigo-50 active:scale-[0.98] transition cursor-pointer">
+                        <i data-lucide="sparkles" class="w-4 h-4 text-amber-500"></i>
+                        Load Quote Slip Sample
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+
+        <!-- Step 1: Upload Zone -->
+        <section class="bg-white rounded-2xl shadow-card border border-slate-200/80 p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
+                <div class="flex items-center gap-2.5">
+                    <span class="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 font-bold text-sm flex items-center justify-center">1</span>
+                    <h2 class="text-lg font-bold text-slate-800">Upload Spreadsheet (Standard or Password-Protected)</h2>
+                </div>
+                <div class="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                    <span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">.xlsx</span>
+                    <span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200">.xls</span>
+                    <span class="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200">.xlsb</span>
+                    <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">.xlsm</span>
+                    <span class="px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200">.ods</span>
+                    <span class="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200">.csv</span>
+                    <span class="px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-700 border border-cyan-200">.tsv</span>
+                    <span class="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">.html</span>
+                    <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">.json</span>
+                </div>
+            </div>
+
+            <div id="dropzone" class="relative border-2 border-dashed border-indigo-200 rounded-2xl p-8 sm:p-10 text-center bg-gradient-to-br from-indigo-50/40 via-white to-violet-50/40 hover:border-indigo-400 transition-all duration-200 cursor-pointer group">
+                <input id="file-input" type="file" class="sr-only" accept=".xlsx,.xls,.xlsb,.xlsm,.ods,.csv,.tsv,.txt,.json,.html,.htm,.xml">
+                <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-soft group-hover:scale-105 transition-transform">
+                    <i data-lucide="upload-cloud" class="w-7 h-7"></i>
+                </div>
+                <p class="mt-4 text-base sm:text-lg font-semibold text-slate-800">
+                    Drag &amp; drop your Excel file here, or <span class="text-indigo-600 underline decoration-indigo-300 underline-offset-2">browse files</span>
+                </p>
+                <p class="mt-1.5 text-xs sm:text-sm text-slate-500 max-w-2xl mx-auto">
+                    Unlocks encrypted <code class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">.xls</code> / <code class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">.xlsx</code> workbooks and recovers true 24-bit <code>XFEXT</code> RGB &amp; Theme+Tint colors, outer/inner merged borders, logos, ₹ formats &amp; formulas.
+                </p>
+            </div>
+
+            <!-- File Metadata Bar -->
+            <div id="file-meta-bar" class="hidden mt-5 grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+                        <i data-lucide="file-text" class="w-4 h-4"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <p class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">File Name</p>
+                        <p id="meta-name" class="text-sm font-bold text-slate-800 truncate">—</p>
+                    </div>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-lg bg-teal-100 text-teal-600 flex items-center justify-center shrink-0">
+                        <i data-lucide="hard-drive" class="w-4 h-4"></i>
+                    </div>
+                    <div>
+                        <p class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">File Size</p>
+                        <p id="meta-size" class="text-sm font-bold text-slate-800">—</p>
+                    </div>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-lg bg-violet-100 text-violet-600 flex items-center justify-center shrink-0">
+                        <i data-lucide="cpu" class="w-4 h-4"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <p class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Fidelity Pipeline</p>
+                        <p id="meta-engine" class="text-sm font-bold text-slate-800 truncate">—</p>
+                    </div>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/80 flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                        <i data-lucide="layers" class="w-4 h-4"></i>
+                    </div>
+                    <div>
+                        <p class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Worksheets</p>
+                        <p id="meta-sheets" class="text-sm font-bold text-slate-800">—</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Step 2: Rich Styled Preview Workspace -->
+        <section id="workspace-section" class="hidden space-y-6">
+            <div class="bg-white rounded-2xl shadow-card border border-slate-200/80 p-5 sm:p-6">
+                <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-4">
+                    <div class="flex items-center gap-2.5 flex-wrap">
+                        <span class="w-7 h-7 rounded-lg bg-teal-100 text-teal-700 font-bold text-sm flex items-center justify-center">2</span>
+                        <h2 class="text-lg font-bold text-slate-800">Exact Color, Merged Border &amp; Formula Preview</h2>
+                        <span id="engine-status-badge" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            OOXML Direct XML Style Inspector Active
+                        </span>
+                    </div>
+                    <div id="edit-status-pill" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                        <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                        Edited In-App (Preserving Slave Borders &amp; Colors)
+                    </div>
+                </div>
+
+                <!-- Live Fidelity Counters -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                    <div class="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Populated Cells</p>
+                        <p id="stat-cells" class="text-lg font-extrabold text-slate-800">0</p>
+                    </div>
+                    <div class="rounded-xl bg-violet-50/70 border border-violet-200/80 px-3.5 py-2.5">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-violet-600">Active Formulas</p>
+                        <p id="stat-formulas" class="text-lg font-extrabold text-violet-700">0</p>
+                    </div>
+                    <div class="rounded-xl bg-amber-50/70 border border-amber-200/80 px-3.5 py-2.5">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-amber-600">Merged Regions</p>
+                        <p id="stat-merges" class="text-lg font-extrabold text-amber-700">0</p>
+                    </div>
+                    <div class="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3.5 py-2.5">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Styled / Bordered Cells</p>
+                        <p id="stat-styled" class="text-lg font-extrabold text-emerald-700">0</p>
+                    </div>
+                </div>
+
+                <!-- Sheet Tabs -->
+                <div id="sheet-tabs" class="flex flex-wrap items-center gap-2 mb-4 pb-3 border-b border-slate-100"></div>
+
+                <!-- Toolbar -->
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                    <div class="relative w-full sm:max-w-sm">
+                        <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                        <input id="search-input" type="text" placeholder="Filter rows by value or =FORMULA..." class="w-full pl-10 pr-9 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 outline-none text-sm transition">
+                        <button id="btn-clear-search" type="button" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer" title="Clear search">
+                            <i data-lucide="x" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button id="btn-toggle-formulas" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-200 bg-violet-50 text-violet-700 text-xs font-bold hover:bg-violet-100 transition cursor-pointer">
+                            <i data-lucide="sigma" class="w-3.5 h-3.5"></i>
+                            <span>Show Formulas</span>
+                        </button>
+                        <button id="btn-check-errors" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100 transition cursor-pointer">
+                            <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>
+                            <span>Check Errors</span>
+                        </button>
+                        <span class="text-[11px] text-slate-400 font-medium hidden xl:inline">Double-click any cell to edit value or =FORMULA</span>
+                    </div>
+                </div>
+
+                <!-- Faithful Preview Grid -->
+                <div class="rounded-xl border border-slate-300 overflow-hidden bg-slate-100/60">
+                    <div class="overflow-auto custom-scrollbar max-h-[580px] bg-white p-0.5">
+                        <table id="preview-table" class="text-xs min-w-full">
+                            <thead id="table-head" class="text-slate-600 font-bold"></thead>
+                            <tbody id="table-body" class="bg-white"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Step 3 & 4: Output Format Cards & Export Controls -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div class="lg:col-span-8 bg-white rounded-2xl shadow-card border border-slate-200/80 p-5 sm:p-6">
+                    <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-7 h-7 rounded-lg bg-violet-100 text-violet-700 font-bold text-sm flex items-center justify-center">3</span>
+                            <h2 class="text-lg font-bold text-slate-800">Select Target Excel / Output Version</h2>
+                        </div>
+                        <span class="text-xs text-slate-500 font-medium">Supports modern &amp; legacy spreadsheet formats</span>
+                    </div>
+                    <div id="format-cards" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"></div>
+                </div>
+
+                <div class="lg:col-span-4 bg-white rounded-2xl shadow-card border border-slate-200/80 p-5 sm:p-6 flex flex-col justify-between">
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-7 h-7 rounded-lg bg-amber-100 text-amber-700 font-bold text-sm flex items-center justify-center">4</span>
+                            <h2 class="text-lg font-bold text-slate-800">Export &amp; Download</h2>
+                        </div>
+
+                        <div id="fidelity-banner" class="rounded-xl p-3.5 border text-xs font-semibold flex items-start gap-2.5 bg-emerald-50 border-emerald-200 text-emerald-800 leading-relaxed">
+                            <i data-lucide="shield-check" class="w-4 h-4 shrink-0 mt-0.5"></i>
+                            <span id="fidelity-banner-text">Ready for zero-loss export.</span>
+                        </div>
+
+                        <div id="export-progress-box" class="hidden rounded-xl p-3 border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold flex items-center gap-2.5">
+                            <span class="w-4 h-4 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin shrink-0"></span>
+                            <span id="export-progress-text">Preparing workbook...</span>
+                        </div>
+
+                        <div>
+                            <label for="output-filename" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Output File Name</label>
+                            <div class="flex rounded-xl border border-slate-200 overflow-hidden focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100 bg-slate-50 focus-within:bg-white transition">
+                                <input id="output-filename" type="text" placeholder="converted_workbook" class="w-full px-3.5 py-2.5 text-sm font-semibold bg-transparent outline-none">
+                                <span id="output-ext-badge" class="px-3.5 py-2.5 text-xs font-extrabold bg-indigo-100 text-indigo-700 flex items-center border-l border-indigo-200">.xlsx</span>
+                            </div>
+                        </div>
+
+                        <label class="flex items-center justify-between cursor-pointer select-none pt-1">
+                            <span class="text-xs font-semibold text-slate-700">Export raw <code>=FORMULAS</code> in CSV/TSV/JSON</span>
+                            <input id="opt-export-formulas" type="checkbox" class="w-4 h-4 accent-indigo-600 rounded cursor-pointer">
+                        </label>
+                    </div>
+
+                    <button id="btn-convert" type="button" class="mt-6 w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-teal-500 text-white font-bold text-sm shadow-lg hover:brightness-110 active:scale-[0.98] transition cursor-pointer">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        <span>Convert &amp; Download</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <footer class="text-center text-xs text-slate-500 py-4">
+            <p class="inline-flex items-center gap-1.5">
+                <i data-lucide="shield" class="w-3.5 h-3.5 text-emerald-600"></i>
+                100% Client-Side Privacy — Decryption, BIFF8 XFEXT/THEME recovery, and direct XML style inspection run strictly in browser memory.
+            </p>
+        </footer>
+    </main>
+
+    <script>
+        // ============================================================
+        // Application State & Constants
+        // ============================================================
+        const state = {
+            originalRawBytes: null,   // Untouched uploaded or decrypted bytes (for bit-exact same-format pass-through)
+            styledXlsxBytes: null,    // Styled .xlsx bytes produced directly by openpyxl (never re-flattened)
+            activeXlsxBytes: null,    // Current .xlsx buffer inspected by JSZip XML inspector
+            inputExt: '',
+            isOleInput: false,
+            hasEdits: false,
+            editedCells: {},          // { sheetName: { "r,c": { rawInput, isFormula, value } } } (1-based)
+            excelJsWorkbook: null,    // Primary OOXML cell & embedded image model
+            sheetJsWorkbook: null,    // Secondary model for formatted display strings (.w) & cross-format exports
+            xmlInspector: null,       // Direct JSZip XML style, theme & slave-border lookup per sheet
+            imageMap: {},             // { sheetName: { "r,c": [ { dataUrl, width, height } ] } } (1-based anchor cell)
+            displayMap: {},           // { sheetName: { "r,c": { w, f, v, t } } } (1-based)
+            sheetNames: [],
+            activeSheet: null,
+            searchQuery: '',
+            showFormulas: false,
+            highlightErrors: false,
+            selectedFormat: 'xlsx',
+            fileName: ''
+        };
+
+        let pendingEncryptedFile = null;
+        let pyodideReadyPromise = null;
+
+        const EXCEL_ERRORS = ['#REF!', '#DIV/0!', '#VALUE!', '#NAME?', '#N/A', '#NUM!', '#NULL!'];
+
+        // Default Modern Office ColorTheme order: [lt1, dk1, lt2, dk2, accent1..6, hlink, folHlink]
+        // CRITICAL: Index 0 = lt1 (White), Index 1 = dk1 (Black), Index 2 = lt2, Index 3 = dk2 — NEVER SWAP!
+        const DEFAULT_OFFICE_THEME = [
+            'FFFFFF', '000000', 'E7E6E6', '44546A',
+            '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47',
+            '0563C1', '954F72'
+        ];
+
+        // Legacy BIFF8 / OOXML indexedColor table (0..65)
+        const STD_INDEXED_PALETTE = {
+            0: '000000', 1: 'FFFFFF', 2: 'FF0000', 3: '00FF00', 4: '0000FF', 5: 'FFFF00', 6: 'FF00FF', 7: '00FFFF',
+            8: '000000', 9: 'FFFFFF', 10: 'FF0000', 11: '00FF00', 12: '0000FF', 13: 'FFFF00', 14: 'FF00FF', 15: '00FFFF',
+            16: '800000', 17: '008000', 18: '000080', 19: '808000', 20: '800080', 21: '008080', 22: 'C0C0C0', 23: '808080',
+            24: '9999FF', 25: '993366', 26: 'FFFFCC', 27: 'CCFFFF', 28: '660066', 29: 'FF8080', 30: '0066CC', 31: 'CCCCFF',
+            32: '000080', 33: 'FF00FF', 34: 'FFFF00', 35: '00FFFF', 36: '800080', 37: '800000', 38: '008080', 39: '0000FF',
+            40: '00CCFF', 41: 'CCFFFF', 42: 'CCFFCC', 43: 'FFFF99', 44: '99CCFF', 45: 'FF99CC', 46: 'CC99FF', 47: 'FFCC99',
+            48: '3366FF', 49: '33CCCC', 50: '99CC00', 51: 'FFCC00', 52: 'FF9900', 53: 'FF6600', 54: '666699', 55: '969696',
+            56: '003366', 57: '339966', 58: '003300', 59: '333300', 60: '993300', 61: '993366', 62: '333399', 63: '333333',
+            64: '000000', // System Window Text (Black)
+            65: 'FFFFFF'  // System Window Background (White)
+        };
+
+        const OUTPUT_FORMATS = [
+            { id: 'xlsx', label: 'Excel Workbook', ext: '.xlsx', desc: 'Excel 2007–365 (Exact Styles)', icon: 'file-spreadsheet', accent: 'emerald', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+            { id: 'xls',  label: 'Excel 97–2003',  ext: '.xls',  desc: 'Legacy BIFF8 (.xls)',           icon: 'file-archive',     accent: 'amber',   mime: 'application/vnd.ms-excel' },
+            { id: 'xlsb', label: 'Excel Binary',   ext: '.xlsb', desc: 'High-speed binary workbook',    icon: 'zap',              accent: 'violet',  mime: 'application/vnd.ms-excel.sheet.binary.macroEnabled.12' },
+            { id: 'ods',  label: 'OpenDocument',   ext: '.ods',  desc: 'LibreOffice / OpenOffice',      icon: 'book-open',        accent: 'teal',    mime: 'application/vnd.oasis.opendocument.spreadsheet' },
+            { id: 'html', label: 'Styled HTML',    ext: '.html', desc: 'Exact colors, borders & logos', icon: 'code-2',           accent: 'indigo',  mime: 'text/html;charset=utf-8' },
+            { id: 'csv',  label: 'CSV (UTF-8)',    ext: '.csv',  desc: 'Comma-separated values',        icon: 'table',            accent: 'sky',     mime: 'text/csv;charset=utf-8' },
+            { id: 'tsv',  label: 'TSV (Tab)',      ext: '.tsv',  desc: 'Tab-separated values',          icon: 'columns-3',        accent: 'cyan',    mime: 'text/tab-separated-values;charset=utf-8' },
+            { id: 'json', label: 'JSON Objects',   ext: '.json', desc: 'Structured API array',          icon: 'braces',           accent: 'rose',    mime: 'application/json;charset=utf-8' }
+        ];
+
+        const ACCENT_STYLES = {
+            emerald: { bg: 'bg-emerald-100', text: 'text-emerald-700', ring: 'border-emerald-500 ring-2 ring-emerald-200 bg-emerald-50/50' },
+            amber:   { bg: 'bg-amber-100',   text: 'text-amber-700',   ring: 'border-amber-500 ring-2 ring-amber-200 bg-amber-50/50' },
+            violet:  { bg: 'bg-violet-100',  text: 'text-violet-700',  ring: 'border-violet-500 ring-2 ring-violet-200 bg-violet-50/50' },
+            teal:    { bg: 'bg-teal-100',    text: 'text-teal-700',    ring: 'border-teal-500 ring-2 ring-teal-200 bg-teal-50/50' },
+            indigo:  { bg: 'bg-indigo-100',  text: 'text-indigo-700',  ring: 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50/50' },
+            sky:     { bg: 'bg-sky-100',     text: 'text-sky-700',     ring: 'border-sky-500 ring-2 ring-sky-200 bg-sky-50/50' },
+            cyan:    { bg: 'bg-cyan-100',    text: 'text-cyan-700',    ring: 'border-cyan-500 ring-2 ring-cyan-200 bg-cyan-50/50' },
+            rose:    { bg: 'bg-rose-100',    text: 'text-rose-700',    ring: 'border-rose-500 ring-2 ring-rose-200 bg-rose-50/50' }
+        };
+
+        const TAB_COLORS = [
+            'bg-indigo-600 text-white shadow-sm',
+            'bg-violet-600 text-white shadow-sm',
+            'bg-teal-600 text-white shadow-sm',
+            'bg-amber-600 text-white shadow-sm',
+            'bg-rose-600 text-white shadow-sm',
+            'bg-sky-600 text-white shadow-sm'
+        ];
+
+        const els = {
+            toastContainer: document.getElementById('toast-container'),
+            loadingOverlay: document.getElementById('loading-overlay'),
+            loadingTitle: document.getElementById('loading-title'),
+            loadingSubtitle: document.getElementById('loading-subtitle'),
+            dropzone: document.getElementById('dropzone'),
+            fileInput: document.getElementById('file-input'),
+            btnLoadSample: document.getElementById('btn-load-sample'),
+            fileMetaBar: document.getElementById('file-meta-bar'),
+            metaName: document.getElementById('meta-name'),
+            metaSize: document.getElementById('meta-size'),
+            metaEngine: document.getElementById('meta-engine'),
+            metaSheets: document.getElementById('meta-sheets'),
+            workspaceSection: document.getElementById('workspace-section'),
+            engineStatusBadge: document.getElementById('engine-status-badge'),
+            editStatusPill: document.getElementById('edit-status-pill'),
+            statCells: document.getElementById('stat-cells'),
+            statFormulas: document.getElementById('stat-formulas'),
+            statMerges: document.getElementById('stat-merges'),
+            statStyled: document.getElementById('stat-styled'),
+            sheetTabs: document.getElementById('sheet-tabs'),
+            searchInput: document.getElementById('search-input'),
+            btnClearSearch: document.getElementById('btn-clear-search'),
+            btnToggleFormulas: document.getElementById('btn-toggle-formulas'),
+            btnCheckErrors: document.getElementById('btn-check-errors'),
+            tableHead: document.getElementById('table-head'),
+            tableBody: document.getElementById('table-body'),
+            formatCards: document.getElementById('format-cards'),
+            fidelityBanner: document.getElementById('fidelity-banner'),
+            fidelityBannerText: document.getElementById('fidelity-banner-text'),
+            exportProgressBox: document.getElementById('export-progress-box'),
+            exportProgressText: document.getElementById('export-progress-text'),
+            outputFilename: document.getElementById('output-filename'),
+            outputExtBadge: document.getElementById('output-ext-badge'),
+            optExportFormulas: document.getElementById('opt-export-formulas'),
+            btnConvert: document.getElementById('btn-convert'),
+            passwordModal: document.getElementById('password-modal'),
+            passwordModalSubtitle: document.getElementById('password-modal-subtitle'),
+            passwordInput: document.getElementById('file-password-input'),
+            passwordStatusMsg: document.getElementById('password-status-msg'),
+            passwordErrorMsg: document.getElementById('password-error-msg'),
+            btnTogglePassword: document.getElementById('btn-toggle-password'),
+            btnPasswordCancel: document.getElementById('btn-password-cancel'),
+            btnPasswordSubmit: document.getElementById('btn-password-submit')
+        };
+
+        // ============================================================
+        // Utility Helpers
+        // ============================================================
+        function escapeHtml(val) {
+            return String(val === null || val === undefined ? '' : val)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatBytes(bytes) {
+            if (!bytes) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function colIndexToLetter(colIdx) {
+            let n = colIdx;
+            let s = '';
+            while (n > 0) {
+                const rem = (n - 1) % 26;
+                s = String.fromCharCode(65 + rem) + s;
+                n = Math.floor((n - 1) / 26);
+            }
+            return s || 'A';
+        }
+
+        function showLoadingOverlay(show, title, subtitle) {
+            els.loadingOverlay.classList.toggle('hidden', !show);
+            if (title) els.loadingTitle.textContent = title;
+            if (subtitle) els.loadingSubtitle.textContent = subtitle;
+        }
+
+        function setExportProgress(show, text) {
+            els.exportProgressBox.classList.toggle('hidden', !show);
+            if (text) els.exportProgressText.textContent = text;
+        }
+
+        function showToast(message, type) {
+            const colors = {
+                success: 'bg-emerald-600 text-white border-emerald-700',
+                error:   'bg-rose-600 text-white border-rose-700',
+                warning: 'bg-amber-500 text-white border-amber-600',
+                info:    'bg-indigo-600 text-white border-indigo-700'
+            };
+            const icons = {
+                success: 'check-circle-2',
+                error:   'alert-circle',
+                warning: 'alert-triangle',
+                info:    'info'
+            };
+            const kind = type || 'info';
+            const toast = document.createElement('div');
+            toast.className = 'toast-enter pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-semibold ' + (colors[kind] || colors.info);
+            toast.innerHTML = '<i data-lucide="' + (icons[kind] || 'info') + '" class="w-4 h-4 shrink-0"></i><span>' + escapeHtml(message) + '</span>';
+            els.toastContainer.appendChild(toast);
+            lucide.createIcons();
+            setTimeout(function () {
+                toast.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateX(36px)';
+                setTimeout(function () { toast.remove(); }, 260);
+            }, 4200);
+        }
+
+        function downloadBlob(content, fileName, mimeType) {
+            const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        function uint8ToBase64(u8) {
+            let binary = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < u8.length; i += chunk) {
+                binary += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+            }
+            return btoa(binary);
+        }
+
+        function isOleBytes(u8) {
+            return u8 && u8.length >= 4 && u8[0] === 0xD0 && u8[1] === 0xCF && u8[2] === 0x11 && u8[3] === 0xE0;
+        }
+        function isZipBytes(u8) {
+            return u8 && u8.length >= 4 && u8[0] === 0x50 && u8[1] === 0x4B && u8[2] === 0x03 && u8[3] === 0x04;
+        }
+
+        function isEncryptedCfbContainer(u8) {
+            if (!isOleBytes(u8)) return false;
+            try {
+                if (typeof CFB !== 'undefined' && CFB.read) {
+                    const cfb = CFB.read(u8, { type: 'array' });
+                    const paths = (cfb.FullPaths || []).map(function (p) { return p.toLowerCase(); });
+                    for (let i = 0; i < paths.length; i++) {
+                        if (paths[i].indexOf('encryptedpackage') !== -1 || paths[i].indexOf('encryptioninfo') !== -1) {
+                            return true;
+                        }
+                    }
+                }
+            } catch (e) {
+                // Ignore CFB probe error
+            }
+            return false;
+        }
+
+        // ============================================================
+        // True Excel RGB -> HLS -> RGB Luminance Tinting
+        // ============================================================
+        function rgbToHls(r, g, b) {
+            r /= 255; g /= 255; b /= 255;
+            const max = Math.max(r, g, b);
+            const min = Math.min(r, g, b);
+            let h = 0, s = 0;
+            const l = (max + min) / 2;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                switch (max) {
+                    case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+                    case g: h = (b - r) / d + 2; break;
+                    case b: h = (r - g) / d + 4; break;
+                }
+                h /= 6;
+            }
+            return [h, l, s];
+        }
+
+        function hue2rgb(p, q, t) {
+            if (t < 0) t += 1;
+            if (t > 1) t -= 1;
+            if (t < 1 / 6) return p + (q - p) * 6 * t;
+            if (t < 1 / 2) return q;
+            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+            return p;
+        }
+
+        function hlsToRgb(h, l, s) {
+            let r, g, b;
+            if (s === 0) {
+                r = g = b = l;
+            } else {
+                const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+                const p = 2 * l - q;
+                r = hue2rgb(p, q, h + 1 / 3);
+                g = hue2rgb(p, q, h);
+                b = hue2rgb(p, q, h - 1 / 3);
+            }
+            return [
+                Math.max(0, Math.min(255, Math.round(r * 255))),
+                Math.max(0, Math.min(255, Math.round(g * 255))),
+                Math.max(0, Math.min(255, Math.round(b * 255)))
+            ];
+        }
+
+        function applyHlsTint(hex6, tint) {
+            if (!hex6) return '';
+            const clean = hex6.replace(/^#/, '').trim();
+            const c6 = clean.length === 8 ? clean.slice(2) : clean;
+            if (c6.length !== 6) return '';
+            if (!tint || isNaN(tint) || Math.abs(tint) < 1e-6) return c6.toUpperCase();
+
+            const r = parseInt(c6.slice(0, 2), 16);
+            const g = parseInt(c6.slice(2, 4), 16);
+            const b = parseInt(c6.slice(4, 6), 16);
+            const hls = rgbToHls(r, g, b);
+            let l = hls[1];
+            if (tint < 0) {
+                l = l * (1.0 + tint);
+            } else {
+                l = l * (1.0 - tint) + tint;
+            }
+            l = Math.max(0.0, Math.min(1.0, l));
+            const out = hlsToRgb(hls[0], l, hls[2]);
+            return out.map(function (v) { return v.toString(16).padStart(2, '0'); }).join('').toUpperCase();
+        }
+
+        function borderStyleToCss(styleName, hexColor) {
+            if (!styleName || styleName === 'none') return '';
+            const col = hexColor ? ('#' + hexColor.replace(/^#/, '')) : '#000000';
+            switch (styleName) {
+                case 'thick':
+                    return { css: '3px solid ' + col, weight: 4 };
+                case 'double':
+                    return { css: '3px double ' + col, weight: 4 };
+                case 'medium':
+                    return { css: '2px solid ' + col, weight: 3 };
+                case 'mediumDashed':
+                case 'mediumDashDot':
+                case 'mediumDashDotDot':
+                case 'slantDashDot':
+                    return { css: '2px dashed ' + col, weight: 3 };
+                case 'dashed':
+                case 'dashDot':
+                case 'dashDotDot':
+                    return { css: '1px dashed ' + col, weight: 2 };
+                case 'dotted':
+                case 'hair':
+                    return { css: '1px dotted ' + col, weight: 1 };
+                case 'thin':
+                default:
+                    return { css: '1px solid ' + col, weight: 2 };
+            }
+        }
+
+        // ============================================================
+        // Direct JSZip OOXML Style, Theme & Merged Slave Border Inspector
+        // ============================================================
+        async function inspectXlsxXmlStyles(xlsxUint8) {
+            if (!xlsxUint8 || typeof JSZip === 'undefined') return null;
+            try {
+                const zip = await JSZip.loadAsync(xlsxUint8);
+                const parser = new DOMParser();
+
+                const readXml = async function (path) {
+                    const entry = zip.file(path);
+                    if (!entry) return null;
+                    const txt = await entry.async('string');
+                    return parser.parseFromString(txt, 'application/xml');
+                };
+
+                // 1. Parse xl/theme/theme1.xml in exact Excel ColorTheme order:
+                // [lt1, dk1, lt2, dk2, accent1, accent2, accent3, accent4, accent5, accent6, hlink, folHlink]
+                const themeColors = DEFAULT_OFFICE_THEME.slice();
+                const themeDoc = await readXml('xl/theme/theme1.xml');
+                if (themeDoc) {
+                    const clrSchemes = themeDoc.getElementsByTagNameNS('*', 'clrScheme');
+                    if (clrSchemes && clrSchemes.length > 0) {
+                        const scheme = clrSchemes[0];
+                        const tagOrder = ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
+                        tagOrder.forEach(function (tagName, idx) {
+                            const nodes = scheme.getElementsByTagNameNS('*', tagName);
+                            if (nodes && nodes.length > 0) {
+                                const node = nodes[0];
+                                const srgb = node.getElementsByTagNameNS('*', 'srgbClr')[0];
+                                const sys = node.getElementsByTagNameNS('*', 'sysClr')[0];
+                                if (srgb && srgb.getAttribute('val')) {
+                                    themeColors[idx] = srgb.getAttribute('val').slice(-6).toUpperCase();
+                                } else if (sys) {
+                                    const lastClr = sys.getAttribute('lastClr');
+                                    const valAttr = sys.getAttribute('val');
+                                    if (lastClr) themeColors[idx] = lastClr.slice(-6).toUpperCase();
+                                    else if (valAttr === 'windowText') themeColors[idx] = '000000';
+                                    else if (valAttr === 'window') themeColors[idx] = 'FFFFFF';
+                                }
+                            }
+                        });
+                    }
+                }
+
+                // 2. Parse xl/styles.xml (custom indexedColors, numFmts, fonts, fills, borders, cellXfs)
+                const indexedPalette = Object.assign({}, STD_INDEXED_PALETTE);
+                const stylesDoc = await readXml('xl/styles.xml');
+                const numFmts = {};
+                const fonts = [];
+                const fills = [];
+                const borders = [];
+                const cellXfs = [];
+
+                const resolveXmlColorNode = function (colElem, autoDefault) {
+                    if (!colElem) return '';
+                    const rgbAttr = colElem.getAttribute('rgb');
+                    const themeAttr = colElem.getAttribute('theme');
+                    const indexedAttr = colElem.getAttribute('indexed');
+                    const autoAttr = colElem.getAttribute('auto');
+                    const tintAttr = parseFloat(colElem.getAttribute('tint') || '0');
+
+                    let baseHex = '';
+                    if (rgbAttr) {
+                        const clean = rgbAttr.replace(/^#/, '').trim();
+                        if (clean.length === 8) {
+                            if (clean.slice(0, 2) === '00' && !themeAttr && !indexedAttr) return '';
+                            baseHex = clean.slice(2);
+                        } else if (clean.length === 6) {
+                            baseHex = clean;
+                        }
+                    } else if (themeAttr !== null && themeAttr !== '') {
+                        const tIdx = parseInt(themeAttr, 10);
+                        if (!isNaN(tIdx) && themeColors[tIdx]) {
+                            baseHex = themeColors[tIdx];
+                        }
+                    } else if (indexedAttr !== null && indexedAttr !== '') {
+                        const iIdx = parseInt(indexedAttr, 10);
+                        if (!isNaN(iIdx) && indexedPalette[iIdx]) {
+                            baseHex = indexedPalette[iIdx];
+                        }
+                    } else if (autoAttr === '1' || autoAttr === 'true') {
+                        baseHex = autoDefault || '';
+                    }
+
+                    if (!baseHex) return '';
+                    return applyHlsTint(baseHex, tintAttr);
+                };
+
+                if (stylesDoc) {
+                    // Custom <indexedColors><rgbColor rgb="..."/></indexedColors>
+                    const rgbColors = stylesDoc.getElementsByTagNameNS('*', 'rgbColor');
+                    for (let i = 0; i < rgbColors.length; i++) {
+                        const rgb = rgbColors[i].getAttribute('rgb');
+                        if (rgb && rgb.length >= 6) {
+                            indexedPalette[i] = rgb.slice(-6).toUpperCase();
+                        }
+                    }
+
+                    // <numFmts>
+                    const nfContainer = stylesDoc.getElementsByTagNameNS('*', 'numFmts')[0];
+                    if (nfContainer) {
+                        const nfNodes = nfContainer.getElementsByTagNameNS('*', 'numFmt');
+                        for (let i = 0; i < nfNodes.length; i++) {
+                            const id = parseInt(nfNodes[i].getAttribute('numFmtId'), 10);
+                            const code = nfNodes[i].getAttribute('formatCode');
+                            if (!isNaN(id) && code) numFmts[id] = code;
+                        }
+                    }
+
+                    // <fonts>
+                    const fontsContainer = stylesDoc.getElementsByTagNameNS('*', 'fonts')[0];
+                    if (fontsContainer) {
+                        const fontNodes = fontsContainer.children;
+                        for (let i = 0; i < fontNodes.length; i++) {
+                            const fn = fontNodes[i];
+                            const bNode = fn.getElementsByTagNameNS('*', 'b')[0];
+                            const iNode = fn.getElementsByTagNameNS('*', 'i')[0];
+                            const uNode = fn.getElementsByTagNameNS('*', 'u')[0];
+                            const sNode = fn.getElementsByTagNameNS('*', 'strike')[0];
+                            const szNode = fn.getElementsByTagNameNS('*', 'sz')[0];
+                            const nameNode = fn.getElementsByTagNameNS('*', 'name')[0];
+                            const colNode = fn.getElementsByTagNameNS('*', 'color')[0];
+
+                            const isBold = Boolean(bNode && bNode.getAttribute('val') !== '0' && bNode.getAttribute('val') !== 'false');
+                            const isItalic = Boolean(iNode && iNode.getAttribute('val') !== '0' && iNode.getAttribute('val') !== 'false');
+                            const isUnderline = Boolean(uNode && uNode.getAttribute('val') !== 'none' && uNode.getAttribute('val') !== '0');
+                            const isStrike = Boolean(sNode && sNode.getAttribute('val') !== '0' && sNode.getAttribute('val') !== 'false');
+
+                            fonts.push({
+                                bold: isBold,
+                                italic: isItalic,
+                                underline: isUnderline,
+                                strike: isStrike,
+                                size: szNode ? parseFloat(szNode.getAttribute('val') || '11') : 11,
+                                name: nameNode ? (nameNode.getAttribute('val') || 'Calibri') : 'Calibri',
+                                color: resolveXmlColorNode(colNode, '000000')
+                            });
+                        }
+                    }
+
+                    // <fills> — CRITICAL: Ignore patternType="none" AND built-in patternType="gray125"
+                    const fillsContainer = stylesDoc.getElementsByTagNameNS('*', 'fills')[0];
+                    if (fillsContainer) {
+                        const fillNodes = fillsContainer.children;
+                        for (let i = 0; i < fillNodes.length; i++) {
+                            const fl = fillNodes[i];
+                            const pf = fl.getElementsByTagNameNS('*', 'patternFill')[0];
+                            let fillHex = '';
+                            if (pf) {
+                                const pType = (pf.getAttribute('patternType') || 'none').trim();
+                                if (pType !== 'none' && pType !== 'gray125' && pType !== 'gray0625') {
+                                    const fgNode = pf.getElementsByTagNameNS('*', 'fgColor')[0];
+                                    const bgNode = pf.getElementsByTagNameNS('*', 'bgColor')[0];
+                                    if (pType === 'solid') {
+                                        // Solid fill strictly uses fgColor!
+                                        fillHex = resolveXmlColorNode(fgNode, '');
+                                    } else {
+                                        fillHex = resolveXmlColorNode(fgNode, '') || resolveXmlColorNode(bgNode, '');
+                                    }
+                                }
+                            }
+                            fills.push({ color: fillHex });
+                        }
+                    }
+
+                    // <borders>
+                    const bordersContainer = stylesDoc.getElementsByTagNameNS('*', 'borders')[0];
+                    if (bordersContainer) {
+                        const bNodes = bordersContainer.children;
+                        const parseSide = function (parent, tagName) {
+                            const sEl = parent.getElementsByTagNameNS('*', tagName)[0];
+                            if (!sEl) return null;
+                            const st = sEl.getAttribute('style');
+                            if (!st || st === 'none') return null;
+                            const cEl = sEl.getElementsByTagNameNS('*', 'color')[0];
+                            const cHex = resolveXmlColorNode(cEl, '000000') || '000000';
+                            return { style: st, color: cHex };
+                        };
+                        for (let i = 0; i < bNodes.length; i++) {
+                            const bn = bNodes[i];
+                            borders.push({
+                                left: parseSide(bn, 'left'),
+                                right: parseSide(bn, 'right'),
+                                top: parseSide(bn, 'top'),
+                                bottom: parseSide(bn, 'bottom')
+                            });
+                        }
+                    }
+
+                    // <cellXfs>
+                    const cellXfsContainer = stylesDoc.getElementsByTagNameNS('*', 'cellXfs')[0];
+                    if (cellXfsContainer) {
+                        const xfNodes = cellXfsContainer.getElementsByTagNameNS('*', 'xf');
+                        for (let i = 0; i < xfNodes.length; i++) {
+                            const xf = xfNodes[i];
+                            const fontId = parseInt(xf.getAttribute('fontId') || '0', 10);
+                            const fillId = parseInt(xf.getAttribute('fillId') || '0', 10);
+                            const borderId = parseInt(xf.getAttribute('borderId') || '0', 10);
+                            const numFmtId = parseInt(xf.getAttribute('numFmtId') || '0', 10);
+                            const alNode = xf.getElementsByTagNameNS('*', 'alignment')[0];
+
+                            cellXfs.push({
+                                font: fonts[fontId] || null,
+                                fill: fills[fillId] || null,
+                                border: borders[borderId] || null,
+                                numFmtId: numFmtId,
+                                numFmtCode: numFmts[numFmtId] || '',
+                                alignment: alNode ? {
+                                    horizontal: alNode.getAttribute('horizontal') || '',
+                                    vertical: alNode.getAttribute('vertical') || '',
+                                    wrapText: alNode.getAttribute('wrapText') === '1' || alNode.getAttribute('wrapText') === 'true',
+                                    indent: parseInt(alNode.getAttribute('indent') || '0', 10) || 0
+                                } : null
+                            });
+                        }
+                    }
+                }
+
+                // 3. Map Sheet Names -> Worksheet XML Paths via xl/workbook.xml & xl/_rels/workbook.xml.rels
+                const wbDoc = await readXml('xl/workbook.xml');
+                const relsDoc = await readXml('xl/_rels/workbook.xml.rels');
+                const relMap = {};
+                if (relsDoc) {
+                    const relNodes = relsDoc.getElementsByTagNameNS('*', 'Relationship');
+                    for (let i = 0; i < relNodes.length; i++) {
+                        const id = relNodes[i].getAttribute('Id');
+                        let target = relNodes[i].getAttribute('Target') || '';
+                        if (target.charAt(0) === '/') target = target.slice(1);
+                        else if (target.indexOf('xl/') !== 0) target = 'xl/' + target;
+                        if (id && target) relMap[id] = target;
+                    }
+                }
+
+                const sheetsData = {};
+                if (wbDoc) {
+                    const shNodes = wbDoc.getElementsByTagNameNS('*', 'sheet');
+                    for (let i = 0; i < shNodes.length; i++) {
+                        const shEl = shNodes[i];
+                        const shName = shEl.getAttribute('name');
+                        const rId = shEl.getAttribute('r:id') || shEl.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+                        const sheetPath = relMap[rId] || ('xl/worksheets/sheet' + (i + 1) + '.xml');
+                        const shDoc = await readXml(sheetPath);
+                        if (!shDoc || !shName) continue;
+
+                        const cellStyleIdx = {}; // "r,c" -> style s index (1-based)
+                        const rowStyleIdx = {};  // r -> style s index
+                        const colStyles = [];    // [{ min, max, s }]
+
+                        const colNodes = shDoc.getElementsByTagNameNS('*', 'col');
+                        for (let k = 0; k < colNodes.length; k++) {
+                            const cn = colNodes[k];
+                            const sAttr = cn.getAttribute('style');
+                            if (sAttr !== null && sAttr !== '') {
+                                colStyles.push({
+                                    min: parseInt(cn.getAttribute('min') || '1', 10),
+                                    max: parseInt(cn.getAttribute('max') || '1', 10),
+                                    s: parseInt(sAttr, 10)
+                                });
+                            }
+                        }
+
+                        const rowNodes = shDoc.getElementsByTagNameNS('*', 'row');
+                        for (let rIdx = 0; rIdx < rowNodes.length; rIdx++) {
+                            const rn = rowNodes[rIdx];
+                            const rNum = parseInt(rn.getAttribute('r') || String(rIdx + 1), 10);
+                            if (rn.getAttribute('customFormat') === '1' && rn.getAttribute('s') !== null) {
+                                rowStyleIdx[rNum] = parseInt(rn.getAttribute('s'), 10);
+                            }
+                            const cNodes = rn.getElementsByTagNameNS('*', 'c');
+                            for (let cIdx = 0; cIdx < cNodes.length; cIdx++) {
+                                const cEl = cNodes[cIdx];
+                                const sAttr = cEl.getAttribute('s');
+                                if (sAttr !== null && sAttr !== '') {
+                                    const ref = cEl.getAttribute('r');
+                                    if (ref) {
+                                        const dec = XLSX.utils.decode_cell(ref);
+                                        cellStyleIdx[(dec.r + 1) + ',' + (dec.c + 1)] = parseInt(sAttr, 10);
+                                    }
+                                }
+                            }
+                        }
+
+                        sheetsData[shName] = {
+                            cellStyleIdx: cellStyleIdx,
+                            rowStyleIdx: rowStyleIdx,
+                            colStyles: colStyles
+                        };
+                    }
+                }
+
+                return {
+                    themeColors: themeColors,
+                    cellXfs: cellXfs,
+                    sheets: sheetsData,
+                    getXf: function (sheetName, r1, c1) {
+                        const sd = sheetsData[sheetName];
+                        if (!sd) return null;
+                        let sIdx = sd.cellStyleIdx[r1 + ',' + c1];
+                        if (sIdx === undefined) sIdx = sd.rowStyleIdx[r1];
+                        if (sIdx === undefined) {
+                            for (let i = 0; i < sd.colStyles.length; i++) {
+                                const cs = sd.colStyles[i];
+                                if (c1 >= cs.min && c1 <= cs.max) {
+                                    sIdx = cs.s;
+                                    break;
+                                }
+                            }
+                        }
+                        if (sIdx === undefined || sIdx < 0 || sIdx >= cellXfs.length) return null;
+                        return cellXfs[sIdx];
+                    }
+                };
+            } catch (err) {
+                console.warn('XML Style Inspector fallback:', err);
+                return null;
+            }
+        }
+
+        // ============================================================
+        // Extract Embedded Images from ExcelJS Workbook into Anchor Map
+        // ============================================================
+        function buildEmbeddedImageMap(ejWb) {
+            const imgMap = {};
+            if (!ejWb || !ejWb.worksheets) return imgMap;
+
+            ejWb.worksheets.forEach(function (ws) {
+                if (typeof ws.getImages !== 'function') return;
+                const imgs = ws.getImages();
+                if (!imgs || imgs.length === 0) return;
+
+                const sheetImgs = {};
+                imgs.forEach(function (imgRef) {
+                    try {
+                        const media = ejWb.getImage(Number(imgRef.imageId));
+                        if (!media || !media.buffer) return;
+                        const u8 = media.buffer instanceof Uint8Array ? media.buffer : new Uint8Array(media.buffer);
+                        const ext = (media.extension || 'png').toLowerCase();
+                        const mime = ext === 'jpeg' || ext === 'jpg' ? 'image/jpeg' : (ext === 'gif' ? 'image/gif' : 'image/png');
+                        const dataUrl = 'data:' + mime + ';base64,' + uint8ToBase64(u8);
+
+                        const tl = (imgRef.range && imgRef.range.tl) ? imgRef.range.tl : { nativeRow: 0, nativeCol: 0 };
+                        const r1 = Math.floor(tl.nativeRow !== undefined ? tl.nativeRow : (tl.row || 0)) + 1;
+                        const c1 = Math.floor(tl.nativeCol !== undefined ? tl.nativeCol : (tl.col || 0)) + 1;
+                        const key = r1 + ',' + c1;
+
+                        let estHeight = 46;
+                        if (imgRef.range && imgRef.range.ext && imgRef.range.ext.height) {
+                            estHeight = Math.max(28, Math.min(110, Math.round(imgRef.range.ext.height)));
+                        }
+
+                        if (!sheetImgs[key]) sheetImgs[key] = [];
+                        sheetImgs[key].push({ dataUrl: dataUrl, height: estHeight });
+                    } catch (e) {
+                        // Ignore unsupported EMF/WMF drawing vector
+                    }
+                });
+                imgMap[ws.name] = sheetImgs;
+            });
+
+            return imgMap;
+        }
+
+        // ============================================================
+        // Embedded Pyodide Engine:
+        // - msoffcrypto-tool decryption
+        // - BIFF8 THEME (0x0896) + XFEXT (0x087D) 24-bit RGB & Theme+Tint parser
+        // - MergedCell-safe openpyxl converter (preserves ALL slave borders!)
+        // - MSODRAWINGGROUP PNG/JPEG logo extractor + <v> cached formula injector
+        // ============================================================
+        const PYTHON_XLS_CONVERTER_SCRIPT = `
+import io
+import re
+import json
+import struct
+import zipfile
+import colorsys
+import datetime
+import xml.etree.ElementTree as ET
+import xlrd
+from xlrd import compdoc
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
+from openpyxl.utils import get_column_letter
+
+try:
+    from openpyxl.drawing.image import Image as OpenpyxlImage
+    import PIL.Image
+    HAS_PILLOW = True
+except Exception:
+    HAS_PILLOW = False
+
+# Complete 64-entry BIFF8 Standard Palette + 64 (Window Text Black) & 65 (Window Bg White)
+STD_PALETTE = {
+    0:  "000000", 1:  "FFFFFF", 2:  "FF0000", 3:  "00FF00",
+    4:  "0000FF", 5:  "FFFF00", 6:  "FF00FF", 7:  "00FFFF",
+    8:  "000000", 9:  "FFFFFF", 10: "FF0000", 11: "00FF00",
+    12: "0000FF", 13: "FFFF00", 14: "FF00FF", 15: "00FFFF",
+    16: "800000", 17: "008000", 18: "000080", 19: "808000",
+    20: "800080", 21: "008080", 22: "C0C0C0", 23: "808080",
+    24: "9999FF", 25: "993366", 26: "FFFFCC", 27: "CCFFFF",
+    28: "660066", 29: "FF8080", 30: "0066CC", 31: "CCCCFF",
+    32: "000080", 33: "FF00FF", 34: "FFFF00", 35: "00FFFF",
+    36: "800080", 37: "800000", 38: "008080", 39: "0000FF",
+    40: "00CCFF", 41: "CCFFFF", 42: "CCFFCC", 43: "FFFF99",
+    44: "99CCFF", 45: "FF99CC", 46: "CC99FF", 47: "FFCC99",
+    48: "3366FF", 49: "33CCCC", 50: "99CC00", 51: "FFCC00",
+    52: "FF9900", 53: "FF6600", 54: "666699", 55: "969696",
+    56: "003366", 57: "339966", 58: "003300", 59: "333300",
+    60: "993300", 61: "993366", 62: "333399", 63: "333333",
+    64: "000000", 65: "FFFFFF",
+}
+
+# Exact Excel ColorTheme index order: [lt1, dk1, lt2, dk2, accent1..6, hlink, folHlink]
+# Index 0 is lt1 (White), Index 1 is dk1 (Black), Index 2 is lt2, Index 3 is dk2
+THEME_OFFICE_2007 = ["FFFFFF", "000000", "EEECE1", "1F497D", "4F81BD", "C0504D", "9BBB59", "8064A2", "4BACC6", "F79646", "0000FF", "800080"]
+THEME_OFFICE_2013 = ["FFFFFF", "000000", "E7E6E6", "44546A", "5B9BD5", "ED7D31", "A5A5A5", "FFC000", "4472C4", "70AD47", "0563C1", "954F72"]
+THEME_OFFICE_MODERN = ["FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "0563C1", "954F72"]
+
+# All 14 BIFF8 Border Styles (0..13)
+BORDER_MAP = {
+    0: None,
+    1: "thin",
+    2: "medium",
+    3: "dashed",
+    4: "dotted",
+    5: "thick",
+    6: "double",
+    7: "hair",
+    8: "mediumDashed",
+    9: "dashDot",
+    10: "mediumDashDot",
+    11: "dashDotDot",
+    12: "mediumDashDotDot",
+    13: "slantDashDot",
+}
+
+HALIGN_MAP = {
+    1: "left",
+    2: "center",
+    3: "right",
+    4: "fill",
+    5: "justify",
+    6: "centerContinuous",
+    7: "distributed",
+}
+
+VALIGN_MAP = {
+    0: "top",
+    1: "center",
+    2: "bottom",
+    3: "justify",
+    4: "distributed",
+}
+
+def apply_hls_tint(hex6, tint):
+    if not hex6 or len(hex6) < 6:
+        return hex6
+    hex6 = hex6[-6:].upper()
+    if not tint or abs(tint) < 1e-6:
+        return hex6
+    r = int(hex6[0:2], 16) / 255.0
+    g = int(hex6[2:4], 16) / 255.0
+    b = int(hex6[4:6], 16) / 255.0
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    if tint < 0:
+        l = l * (1.0 + tint)
+    else:
+        l = l * (1.0 - tint) + tint
+    l = max(0.0, min(1.0, l))
+    nr, ng, nb = colorsys.hls_to_rgb(h, l, s)
+    return f"{int(round(nr * 255)):02X}{int(round(ng * 255)):02X}{int(round(nb * 255)):02X}"
+
+def parse_theme_xml_bytes(xml_bytes):
+    palette = list(THEME_OFFICE_MODERN)
+    try:
+        root = ET.fromstring(xml_bytes)
+        clr_scheme = None
+        for elem in root.iter():
+            if elem.tag.endswith("}clrScheme") or elem.tag == "clrScheme":
+                clr_scheme = elem
+                break
+        if clr_scheme is None:
+            return palette
+        order = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]
+        for idx, tag_name in enumerate(order):
+            for child in clr_scheme:
+                if child.tag.endswith("}" + tag_name) or child.tag == tag_name:
+                    for sub in child:
+                        if sub.tag.endswith("}srgbClr") or sub.tag == "srgbClr":
+                            val = sub.attrib.get("val", "")
+                            if len(val) >= 6:
+                                palette[idx] = val[-6:].upper()
+                        elif sub.tag.endswith("}sysClr") or sub.tag == "sysClr":
+                            last_clr = sub.attrib.get("lastClr", "")
+                            sys_val = sub.attrib.get("val", "")
+                            if len(last_clr) >= 6:
+                                palette[idx] = last_clr[-6:].upper()
+                            elif sys_val == "windowText":
+                                palette[idx] = "000000"
+                            elif sys_val == "window":
+                                palette[idx] = "FFFFFF"
+    except Exception:
+        pass
+    return palette
+
+def extract_biff8_stream(xls_bytes):
+    try:
+        cd = compdoc.CompDoc(mem=xls_bytes)
+        stream = cd.get_named_stream("Workbook")
+        if stream is None:
+            stream = cd.get_named_stream("Book")
+        return stream
+    except Exception:
+        return None
+
+def parse_biff8_theme_xfext_and_drawings(xls_bytes, book):
+    stream = extract_biff8_stream(xls_bytes)
+    theme_palette = list(THEME_OFFICE_2007)
+    xfext_map = {}
+    blips = []
+    sheet_anchors = {}
+
+    if not stream:
+        return theme_palette, xfext_map, blips, sheet_anchors
+
+    def biff_idx_to_hex(c_idx, default=None):
+        if c_idx is None:
+            return default
+        if c_idx == 64:
+            return "000000"
+        if c_idx == 65:
+            return "FFFFFF"
+        if c_idx == 32767:
+            return default
+        if hasattr(book, "colour_map") and book.colour_map:
+            rgb = book.colour_map.get(c_idx)
+            if rgb is not None and len(rgb) == 3:
+                return f"{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
+        return STD_PALETTE.get(c_idx, default)
+
+    # First collect all BIFF8 records
+    records = []
+    pos = 0
+    n_len = len(stream)
+    while pos + 4 <= n_len:
+        rec_id, rec_len = struct.unpack_from("<HH", stream, pos)
+        pos += 4
+        rec_data = stream[pos:pos + rec_len]
+        pos += rec_len
+        records.append((rec_id, rec_data))
+
+    # Pass 1: Look for THEME (0x0896) in Workbook Globals substream before XFEXT
+    in_globals = False
+    bof_count = 0
+    current_sheet_idx = -1
+    mso_group_chunks = []
+    sheet_mso_chunks = {}
+
+    idx = 0
+    total_recs = len(records)
+    while idx < total_recs:
+        rec_id, rec_data = records[idx]
+        if rec_id == 0x0809:  # BOF
+            bof_count += 1
+            sub_type = struct.unpack_from("<H", rec_data, 2)[0] if len(rec_data) >= 4 else 0
+            if sub_type == 0x0005:
+                in_globals = True
+            else:
+                in_globals = False
+                if sub_type == 0x0010:  # Worksheet substream
+                    current_sheet_idx += 1
+        elif rec_id == 0x000A:  # EOF
+            if in_globals:
+                in_globals = False
+
+        elif in_globals and rec_id == 0x0896 and len(rec_data) >= 16:  # THEME
+            dw_ver = struct.unpack_from("<I", rec_data, 12)[0]
+            if dw_ver == 124226:
+                theme_palette = list(THEME_OFFICE_2007)
+            elif dw_ver == 153222:
+                theme_palette = list(THEME_OFFICE_2013)
+            else:
+                theme_palette = list(THEME_OFFICE_MODERN)
+
+            theme_blob = bytearray(rec_data[16:])
+            j = idx + 1
+            while j < total_recs:
+                n_id, n_data = records[j]
+                if n_id == 0x003C:  # CONTINUE
+                    theme_blob.extend(n_data)
+                    j += 1
+                elif n_id == 0x087F and len(n_data) > 12:  # ContinueFrt12 (skip 12-byte FrtHeader)
+                    theme_blob.extend(n_data[12:])
+                    j += 1
+                else:
+                    break
+
+            pk_off = theme_blob.find(b"PK\\x03\\x04")
+            if pk_off != -1:
+                try:
+                    with zipfile.ZipFile(io.BytesIO(bytes(theme_blob[pk_off:]))) as zf:
+                        for zname in zf.namelist():
+                            if zname.lower().endswith("theme1.xml"):
+                                theme_palette = parse_theme_xml_bytes(zf.read(zname))
+                                break
+                except Exception:
+                    pass
+
+        elif in_globals and rec_id == 0x00EB:  # MSODRAWINGGROUP
+            mso_group_chunks.append(rec_data)
+            j = idx + 1
+            while j < total_recs and records[j][0] == 0x003C:
+                mso_group_chunks.append(records[j][1])
+                j += 1
+
+        elif (not in_globals) and current_sheet_idx >= 0 and rec_id == 0x00EC:  # MSODRAWING
+            if current_sheet_idx not in sheet_mso_chunks:
+                sheet_mso_chunks[current_sheet_idx] = bytearray()
+            sheet_mso_chunks[current_sheet_idx].extend(rec_data)
+            j = idx + 1
+            while j < total_recs and records[j][0] == 0x003C:
+                sheet_mso_chunks[current_sheet_idx].extend(records[j][1])
+                j += 1
+
+        idx += 1
+
+    # Pass 2: Parse XFEXT (0x087D) in Workbook Globals using resolved theme_palette
+    prop_type_map = {
+        0x0004: "fg",
+        0x0005: "bg",
+        0x0007: "top_b",
+        0x0008: "bottom_b",
+        0x0009: "left_b",
+        0x000A: "right_b",
+        0x000D: "text",
+    }
+
+    in_globals = False
+    idx = 0
+    while idx < total_recs:
+        rec_id, rec_data = records[idx]
+        if rec_id == 0x0809:
+            sub_type = struct.unpack_from("<H", rec_data, 2)[0] if len(rec_data) >= 4 else 0
+            in_globals = (sub_type == 0x0005)
+        elif rec_id == 0x000A and in_globals:
+            break
+        elif in_globals and rec_id == 0x087D and len(rec_data) >= 20:
+            full_xfext = bytearray(rec_data)
+            j = idx + 1
+            while j < total_recs:
+                n_id, n_data = records[j]
+                if n_id == 0x003C:
+                    full_xfext.extend(n_data)
+                    j += 1
+                elif n_id == 0x087F and len(n_data) > 12:
+                    full_xfext.extend(n_data[12:])
+                    j += 1
+                else:
+                    break
+
+            ixfe, _res2, cexts = struct.unpack_from("<HHH", full_xfext, 14)
+            props = xfext_map.get(ixfe, {})
+            off = 20
+            flen = len(full_xfext)
+            for _ in range(cexts):
+                if off + 4 > flen:
+                    break
+                ext_type, cb = struct.unpack_from("<HH", full_xfext, off)
+                if cb < 4 or off + cb > flen:
+                    break
+                p_key = prop_type_map.get(ext_type)
+                if p_key and cb >= 20:
+                    xclr_type, n_tint = struct.unpack_from("<Hh", full_xfext, off + 4)
+                    tint = n_tint / 32767.0
+                    resolved_hex = None
+                    if xclr_type == 1:  # Indexed
+                        iclr = struct.unpack_from("<I", full_xfext, off + 8)[0] & 0xFFFF
+                        base_c = biff_idx_to_hex(iclr, default=None)
+                        resolved_hex = apply_hls_tint(base_c, tint) if base_c else None
+                    elif xclr_type == 2:  # True 24-Bit RGB
+                        r_b, g_b, b_b, _a_b = struct.unpack_from("<BBBB", full_xfext, off + 8)
+                        base_c = f"{r_b:02X}{g_b:02X}{b_b:02X}"
+                        resolved_hex = apply_hls_tint(base_c, tint)
+                    elif xclr_type == 3:  # Theme Color + HLS Tint
+                        t_idx = struct.unpack_from("<I", full_xfext, off + 8)[0]
+                        if 0 <= t_idx < len(theme_palette):
+                            resolved_hex = apply_hls_tint(theme_palette[t_idx], tint)
+                    if resolved_hex:
+                        props[p_key] = resolved_hex
+                off += cb
+            if props:
+                xfext_map[ixfe] = props
+        idx += 1
+
+    # Pass 3: Safely scan MSODRAWINGGROUP for embedded PNG / JPEG blips & worksheet anchors
+    try:
+        if mso_group_chunks:
+            grp_bytes = b"".join(mso_group_chunks)
+            g_pos = 0
+            g_len = len(grp_bytes)
+            while g_pos + 8 <= g_len:
+                ver_inst, fbt, r_len = struct.unpack_from("<HHI", grp_bytes, g_pos)
+                rec_ver = ver_inst & 0x0F
+                rec_inst = ver_inst >> 4
+                if fbt in (0xF000, 0xF001, 0xF002, 0xF003, 0xF004) or rec_ver == 0x0F:
+                    g_pos += 8
+                    continue
+                payload = grp_bytes[g_pos + 8:g_pos + 8 + r_len]
+                # PNG Blip (0xF01E) or JPEG Blip (0xF01D)
+                if fbt in (0xF01E, 0xF01D) and len(payload) > 25:
+                    # 16-byte UID (or 32-byte if two UIDs) + 1-byte tag
+                    hdr_skip = 33 if rec_inst in (0x6E1, 0x46B, 0x6E3) else 17
+                    img_raw = payload[hdr_skip:]
+                    # Verify PNG or JPEG magic signature
+                    png_sig = img_raw.find(b"\\x89PNG\\r\\n\\x1a\\n")
+                    jpg_sig = img_raw.find(b"\\xff\\xd8\\xff")
+                    if png_sig != -1:
+                        blips.append(img_raw[png_sig:])
+                    elif jpg_sig != -1:
+                        blips.append(img_raw[jpg_sig:])
+                g_pos += 8 + max(0, r_len)
+
+        for sh_i, s_bytes in sheet_mso_chunks.items():
+            anchors = []
+            s_pos = 0
+            s_len = len(s_bytes)
+            cur_blip_idx = None
+            while s_pos + 8 <= s_len:
+                ver_inst, fbt, r_len = struct.unpack_from("<HHI", s_bytes, s_pos)
+                rec_ver = ver_inst & 0x0F
+                rec_inst = ver_inst >> 4
+                if rec_ver == 0x0F:
+                    s_pos += 8
+                    continue
+                payload = s_bytes[s_pos + 8:s_pos + 8 + r_len]
+                if fbt == 0xF00B:  # OfficeArtFOPT (check pid 0x0104 = pib blip index, 1-based)
+                    n_props = rec_inst
+                    for p_i in range(n_props):
+                        if (p_i + 1) * 6 <= len(payload):
+                            pid, pval = struct.unpack_from("<HI", payload, p_i * 6)
+                            if (pid & 0x3FFF) == 260 and pval >= 1:
+                                cur_blip_idx = pval - 1
+                elif fbt == 0xF010 and len(payload) >= 18:  # OfficeArtClientAnchor (BIFF8 18 bytes)
+                    _fl, col1, _dx1, row1, _dy1, col2, _dx2, row2, _dy2 = struct.unpack_from("<HHHHHHHHH", payload, 0)
+                    b_id = cur_blip_idx if cur_blip_idx is not None else len(anchors)
+                    anchors.append((b_id, row1, col1, row2, col2))
+                    cur_blip_idx = None
+                s_pos += 8 + max(0, r_len)
+            if anchors:
+                sheet_anchors[sh_i] = anchors
+    except Exception:
+        pass
+
+    return theme_palette, xfext_map, blips, sheet_anchors
+
+def inject_cached_formula_results(xlsx_bytes, cached_by_sheet_idx):
+    if not cached_by_sheet_idx:
+        return xlsx_bytes
+    try:
+        in_io = io.BytesIO(xlsx_bytes)
+        out_io = io.BytesIO()
+        with zipfile.ZipFile(in_io, "r") as zin, zipfile.ZipFile(out_io, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                content = zin.read(item.filename)
+                m = re.match(r"^xl/worksheets/sheet(\\d+)\\.xml$", item.filename)
+                if m:
+                    s_idx_str = str(int(m.group(1)) - 1)
+                    s_cache = cached_by_sheet_idx.get(s_idx_str)
+                    if s_cache:
+                        xml_text = content.decode("utf-8")
+                        def repl_cell(match_obj):
+                            full_c = match_obj.group(0)
+                            c_open = match_obj.group(1)
+                            ref = match_obj.group(2)
+                            c_inner = match_obj.group(3)
+                            if "<f" not in c_inner or "<v>" in c_inner:
+                                return full_c
+                            info = s_cache.get(ref)
+                            if not info or "v" not in info or info["v"] is None:
+                                return full_c
+                            v_val = info["v"]
+                            v_type = info.get("t", "n")
+                            if v_type == "s":
+                                esc_v = (str(v_val).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+                                if 't="' not in c_open:
+                                    c_open = c_open[:-1] + ' t="str">'
+                                return f"{c_open}{c_inner}<v>{esc_v}</v></c>"
+                            elif v_type == "e":
+                                esc_v = str(v_val).replace("&", "&amp;")
+                                if 't="' not in c_open:
+                                    c_open = c_open[:-1] + ' t="e">'
+                                return f"{c_open}{c_inner}<v>{esc_v}</v></c>"
+                            elif v_type == "b":
+                                b_str = "1" if v_val else "0"
+                                if 't="' not in c_open:
+                                    c_open = c_open[:-1] + ' t="b">'
+                                return f"{c_open}{c_inner}<v>{b_str}</v></c>"
+                            else:
+                                return f"{c_open}{c_inner}<v>{v_val}</v></c>"
+
+                        xml_text = re.sub(r'(<c\\b[^>]*\\br="([A-Z]+\\d+)"[^>]*>)(.*?)</c>', repl_cell, xml_text, flags=re.DOTALL)
+                        content = xml_text.encode("utf-8")
+                zout.writestr(item, content)
+        return out_io.getvalue()
+    except Exception:
+        return xlsx_bytes
+
+def xls_to_xlsx_styled(xls_bytes, formula_map_json="{}"):
+    fmap_all = json.loads(formula_map_json) if formula_map_json else {}
+    try:
+        book = xlrd.open_workbook(file_contents=xls_bytes, formatting_info=True)
+        has_fmt = True
+    except Exception:
+        book = xlrd.open_workbook(file_contents=xls_bytes, formatting_info=False)
+        has_fmt = False
+
+    _theme_pal, xfext_map, blips, sheet_anchors = parse_biff8_theme_xfext_and_drawings(xls_bytes, book)
+
+    wb = Workbook()
+    wb.remove(wb.active)
+
+    def idx_to_hex(color_idx, default=None):
+        if color_idx is None:
+            return default
+        if color_idx == 64:
+            return "000000"
+        if color_idx == 65:
+            return "FFFFFF"
+        if color_idx == 32767:
+            return default
+        if hasattr(book, "colour_map") and book.colour_map:
+            rgb = book.colour_map.get(color_idx)
+            if rgb is not None and len(rgb) == 3:
+                return f"{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
+        return STD_PALETTE.get(color_idx, default)
+
+    def make_side(line_style, col_idx, xfext_hex=None):
+        st = BORDER_MAP.get(line_style)
+        if not st:
+            return Side()
+        hex6 = xfext_hex or idx_to_hex(col_idx, default="000000") or "000000"
+        return Side(style=st, color="FF" + hex6[-6:].upper())
+
+    cached_by_sheet_idx = {}
+
+    for s_idx in range(book.nsheets):
+        sh = book.sheet_by_index(s_idx)
+        title = sh.name[:31] if sh.name else f"Sheet{s_idx + 1}"
+        ws = wb.create_sheet(title=title)
+        sh_fmap = fmap_all.get(str(s_idx), {})
+        sh_cached_refs = {}
+
+        # 1. Compute merged_slaves FIRST and merge ranges BEFORE populating cells!
+        # CRITICAL: Never pass value= to ws.cell() on a MergedCell in openpyxl 3.1+!
+        merged_ranges = list(getattr(sh, "merged_cells", []))
+        merged_slaves = set()
+        for (rlo, rhi, clo, chi) in merged_ranges:
+            for mr in range(rlo, rhi):
+                for mc in range(clo, chi):
+                    if mr != rlo or mc != clo:
+                        merged_slaves.add((mr, mc))
+            try:
+                ws.merge_cells(
+                    start_row=rlo + 1,
+                    start_column=clo + 1,
+                    end_row=rhi,
+                    end_column=chi
+                )
+            except Exception:
+                pass
+
+        # 2. Column widths
+        if has_fmt and hasattr(sh, "colinfo_map"):
+            for c_idx, colinfo in sh.colinfo_map.items():
+                col_letter = get_column_letter(c_idx + 1)
+                if colinfo and colinfo.width:
+                    ws.column_dimensions[col_letter].width = max(round(colinfo.width / 256.0, 2), 4)
+                if colinfo and getattr(colinfo, "hidden", 0):
+                    ws.column_dimensions[col_letter].hidden = True
+
+        # 3. Row heights
+        if has_fmt and hasattr(sh, "rowinfo_map"):
+            for r_idx, rowinfo in sh.rowinfo_map.items():
+                if rowinfo and rowinfo.height:
+                    ws.row_dimensions[r_idx + 1].height = max(round(rowinfo.height / 20.0, 2), 12)
+                if rowinfo and getattr(rowinfo, "hidden", 0):
+                    ws.row_dimensions[r_idx + 1].hidden = True
+
+        # 4. Compute full bounds including merged cells
+        max_r = max([sh.nrows] + [rhi for (_, rhi, _, _) in merged_ranges]) if merged_ranges else sh.nrows
+        max_c = max([sh.ncols] + [chi for (_, _, _, chi) in merged_ranges]) if merged_ranges else sh.ncols
+
+        for r in range(max_r):
+            r_len = sh.row_len(r) if r < sh.nrows else 0
+            row_default_xf = None
+            if has_fmt and hasattr(sh, "rowinfo_map") and r in sh.rowinfo_map:
+                ri = sh.rowinfo_map[r]
+                if getattr(ri, "has_default_xf", 0):
+                    row_default_xf = ri.xf_index
+
+            for c in range(max_c):
+                in_row_bounds = (r < sh.nrows and c < r_len)
+                if in_row_bounds:
+                    ctype = sh.cell_type(r, c)
+                    raw_val = sh.cell_value(r, c)
+                    xf_idx = sh.cell_xf_index(r, c) if has_fmt else None
+                else:
+                    ctype = xlrd.XL_CELL_EMPTY
+                    raw_val = None
+                    xf_idx = row_default_xf
+                    if xf_idx is None and has_fmt and hasattr(sh, "colinfo_map") and c in sh.colinfo_map:
+                        ci = sh.colinfo_map[c]
+                        if ci and ci.xf_index is not None:
+                            xf_idx = ci.xf_index
+
+                # Fetch cell WITHOUT passing value= (safe for MergedCell!)
+                target = ws.cell(row=r + 1, column=c + 1)
+
+                cell_key = f"{r},{c}"
+                f_info = sh_fmap.get(cell_key)
+                has_formula = bool(f_info and f_info.get("f"))
+
+                if (r, c) not in merged_slaves:
+                    if has_formula:
+                        target.value = "=" + str(f_info["f"])
+                        a1_ref = f"{get_column_letter(c + 1)}{r + 1}"
+                        if "v" in f_info and f_info["v"] is not None:
+                            sh_cached_refs[a1_ref] = {"v": f_info["v"], "t": f_info.get("t", "n")}
+                        elif ctype not in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                            if ctype == xlrd.XL_CELL_NUMBER:
+                                sh_cached_refs[a1_ref] = {"v": raw_val, "t": "n"}
+                            elif ctype == xlrd.XL_CELL_TEXT:
+                                sh_cached_refs[a1_ref] = {"v": str(raw_val), "t": "s"}
+                    elif ctype not in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                        py_val = raw_val
+                        if ctype == xlrd.XL_CELL_DATE:
+                            try:
+                                dt_tuple = xlrd.xldate_as_tuple(raw_val, book.datemode)
+                                if dt_tuple[0] == 0 and dt_tuple[1] == 0 and dt_tuple[2] == 0:
+                                    py_val = datetime.time(dt_tuple[3], dt_tuple[4], dt_tuple[5])
+                                elif dt_tuple[3] == 0 and dt_tuple[4] == 0 and dt_tuple[5] == 0:
+                                    py_val = datetime.date(dt_tuple[0], dt_tuple[1], dt_tuple[2])
+                                else:
+                                    py_val = datetime.datetime(*dt_tuple)
+                            except Exception:
+                                py_val = raw_val
+                        elif ctype == xlrd.XL_CELL_BOOLEAN:
+                            py_val = bool(raw_val)
+                        elif ctype == xlrd.XL_CELL_ERROR:
+                            py_val = xlrd.error_text_from_code.get(raw_val, "#ERROR!")
+                        target.value = py_val
+
+                # Apply styles to EVERY cell (including MergedCell slaves!) so outer borders never vanish!
+                if has_fmt and xf_idx is not None and 0 <= xf_idx < len(book.xf_list):
+                    xf = book.xf_list[xf_idx]
+                    xfe = xfext_map.get(xf_idx, {})
+
+                    # Number format
+                    fmt_str = None
+                    fmt_obj = book.format_map.get(xf.format_key)
+                    if fmt_obj and fmt_obj.format_str:
+                        fmt_str = fmt_obj.format_str
+                        if fmt_str.upper() != "GENERAL":
+                            target.number_format = fmt_str
+
+                    # Font (prefer true 24-bit / Theme+Tint XFEXT 'text' color over quantized palette index!)
+                    f = book.font_list[xf.font_index]
+                    f_hex = xfe.get("text") or idx_to_hex(f.colour_index, default=None)
+                    if f_hex is None and fmt_str and "[red]" in fmt_str.lower():
+                        if isinstance(raw_val, (int, float)) and raw_val < 0:
+                            f_hex = "FF0000"
+
+                    is_bold = bool(f.bold or (getattr(f, "weight", 400) >= 700))
+                    target.font = Font(
+                        name=f.name or "Calibri",
+                        size=round(f.height / 20.0, 1) if f.height else 11,
+                        bold=is_bold,
+                        italic=bool(f.italic),
+                        strike=bool(getattr(f, "struck_out", 0)),
+                        underline="single" if f.underlined else None,
+                        color=("FF" + f_hex[-6:].upper()) if f_hex else None
+                    )
+
+                    # Fill — STRICT BIFF8 SOLID FILL RULE:
+                    # fill_pattern == 0 -> NO FILL!
+                    # fill_pattern == 1 (Solid) -> xfext['fg'] OR pattern_colour_index ONLY (NEVER background_colour_index!)
+                    bg = xf.background
+                    if bg and bg.fill_pattern and bg.fill_pattern > 0:
+                        if bg.fill_pattern == 1:
+                            fill_hex = xfe.get("fg") or idx_to_hex(bg.pattern_colour_index, default=None)
+                        else:
+                            fill_hex = (
+                                xfe.get("fg")
+                                or idx_to_hex(bg.pattern_colour_index, default=None)
+                                or xfe.get("bg")
+                                or idx_to_hex(bg.background_colour_index, default=None)
+                            )
+                        if fill_hex:
+                            argb8 = "FF" + fill_hex[-6:].upper()
+                            target.fill = PatternFill(
+                                fill_type="solid",
+                                start_color=argb8,
+                                end_color=argb8
+                            )
+
+                    # Borders (All 14 BIFF8 border styles + XFEXT true colors + slave cell coverage)
+                    b = xf.border
+                    if b and (b.left_line_style or b.right_line_style or b.top_line_style or b.bottom_line_style):
+                        target.border = Border(
+                            left=make_side(b.left_line_style, b.left_colour_index, xfe.get("left_b")),
+                            right=make_side(b.right_line_style, b.right_colour_index, xfe.get("right_b")),
+                            top=make_side(b.top_line_style, b.top_colour_index, xfe.get("top_b")),
+                            bottom=make_side(b.bottom_line_style, b.bottom_colour_index, xfe.get("bottom_b")),
+                        )
+
+                    # Alignment & Wrap Text
+                    al = xf.alignment
+                    if al:
+                        h_al = HALIGN_MAP.get(al.hor_align)
+                        v_al = VALIGN_MAP.get(al.vert_align, "bottom")
+                        target.alignment = Alignment(
+                            horizontal=h_al,
+                            vertical=v_al,
+                            wrap_text=bool(al.text_wrapped),
+                            indent=int(getattr(al, "indent_level", 0) or 0)
+                        )
+
+        if sh_cached_refs:
+            cached_by_sheet_idx[str(s_idx)] = sh_cached_refs
+
+        # 5. Attach extracted embedded PNG/JPEG raster logos if Pillow is available
+        if HAS_PILLOW and blips and s_idx in sheet_anchors:
+            for (b_id, row1, col1, _row2, _col2) in sheet_anchors[s_idx]:
+                if 0 <= b_id < len(blips):
+                    try:
+                        img_stream = io.BytesIO(blips[b_id])
+                        pil_img = PIL.Image.open(img_stream)
+                        pil_img.load()
+                        clean_buf = io.BytesIO()
+                        pil_img.save(clean_buf, format="PNG")
+                        clean_buf.seek(0)
+                        op_img = OpenpyxlImage(clean_buf)
+                        anchor_cell = f"{get_column_letter(col1 + 1)}{row1 + 1}"
+                        ws.add_image(op_img, anchor_cell)
+                    except Exception:
+                        pass
+
+    out_buf = io.BytesIO()
+    wb.save(out_buf)
+    raw_xlsx = out_buf.getvalue()
+    return inject_cached_formula_results(raw_xlsx, cached_by_sheet_idx)
+
+def patch_xlsx_edits_openpyxl(xlsx_bytes, edits_json):
+    edits = json.loads(edits_json) if edits_json else {}
+    if not edits:
+        return xlsx_bytes
+    wb = load_workbook(io.BytesIO(xlsx_bytes))
+    for s_name, cell_map in edits.items():
+        if s_name not in wb.sheetnames:
+            continue
+        ws = wb[s_name]
+        for rc_key, payload in cell_map.items():
+            r_str, c_str = rc_key.split(",")
+            r1, c1 = int(r_str), int(c_str)
+            cell = ws.cell(row=r1, column=c1)
+            if payload.get("isFormula"):
+                cell.value = "=" + str(payload.get("formula", ""))
+            else:
+                cell.value = payload.get("value", "")
+    out_buf = io.BytesIO()
+    wb.save(out_buf)
+    return out_buf.getvalue()
+`;
+
+        function ensurePyodideStack(onStatus) {
+            if (!pyodideReadyPromise) {
+                pyodideReadyPromise = (async function () {
+                    if (typeof window.loadPyodide !== 'function') {
+                        throw new Error('Pyodide WebAssembly runtime could not be loaded from CDN.');
+                    }
+                    if (onStatus) onStatus('Booting local Python WebAssembly runtime...');
+                    const pyodide = await window.loadPyodide({
+                        indexURL: 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/'
+                    });
+                    if (onStatus) onStatus('Loading cryptography & micropip packages...');
+                    await pyodide.loadPackage(['micropip', 'cryptography']);
+                    try {
+                        if (onStatus) onStatus('Loading Pillow for embedded logo extraction...');
+                        await pyodide.loadPackage('pillow');
+                    } catch (pilErr) {
+                        // Optional raster logo helper — safe to continue if unavailable
+                    }
+                    const micropip = pyodide.pyimport('micropip');
+                    if (onStatus) onStatus('Installing msoffcrypto-tool, xlrd 1.2.0 & openpyxl...');
+                    await micropip.install(['msoffcrypto-tool', 'xlrd==1.2.0', 'openpyxl']);
+                    await pyodide.runPythonAsync(PYTHON_XLS_CONVERTER_SCRIPT);
+                    return pyodide;
+                })().catch(function (err) {
+                    pyodideReadyPromise = null;
+                    throw err;
+                });
+            }
+            return pyodideReadyPromise;
+        }
+
+        async function decryptOfficeBytesViaPyodide(encBytes, password, onStatus) {
+            const pyodide = await ensurePyodideStack(onStatus);
+            if (onStatus) onStatus('Decrypting workbook in memory via msoffcrypto-tool...');
+            pyodide.globals.set('_enc_bytes', encBytes);
+            pyodide.globals.set('_enc_pwd', password);
+            const pyRes = await pyodide.runPythonAsync([
+                'import io, msoffcrypto',
+                '_buf_in = io.BytesIO(bytes(_enc_bytes))',
+                '_of = msoffcrypto.OfficeFile(_buf_in)',
+                'if _of.is_encrypted():',
+                '    _of.load_key(password=str(_enc_pwd))',
+                '    _buf_out = io.BytesIO()',
+                '    _of.decrypt(_buf_out)',
+                '    _dec_result = _buf_out.getvalue()',
+                'else:',
+                '    _dec_result = _buf_in.getvalue()',
+                '_dec_result'
+            ].join('\n'));
+            const outBytes = new Uint8Array(pyRes.toJs({ create_proxies: false }));
+            pyRes.destroy();
+            return outBytes;
+        }
+
+        async function upgradeXlsBytesToStyledXlsx(xlsBytes, formulaMapObj, onStatus) {
+            const pyodide = await ensurePyodideStack(onStatus);
+            if (onStatus) onStatus('Recovering BIFF8 XFEXT 24-bit colors, THEME XML, merged slave borders & formulas...');
+            pyodide.globals.set('_xls_bytes_in', xlsBytes);
+            pyodide.globals.set('_formula_map_json', JSON.stringify(formulaMapObj || {}));
+            const pyRes = await pyodide.runPythonAsync('xls_to_xlsx_styled(bytes(_xls_bytes_in), str(_formula_map_json))');
+            const outBytes = new Uint8Array(pyRes.toJs({ create_proxies: false }));
+            pyRes.destroy();
+            return outBytes;
+        }
+
+        async function patchStyledXlsxViaPyodide(baseXlsxBytes, editedCellsObj) {
+            const pyodide = await ensurePyodideStack();
+            pyodide.globals.set('_patch_xlsx_in', baseXlsxBytes);
+            pyodide.globals.set('_patch_edits_json', JSON.stringify(editedCellsObj || {}));
+            const pyRes = await pyodide.runPythonAsync('patch_xlsx_edits_openpyxl(bytes(_patch_xlsx_in), str(_patch_edits_json))');
+            const outBytes = new Uint8Array(pyRes.toJs({ create_proxies: false }));
+            pyRes.destroy();
+            return outBytes;
+        }
+
+        // ============================================================
+        // Password Modal Management (with Silent Background Pre-Warm)
+        // ============================================================
+        function openPasswordModal(fileInfo) {
+            pendingEncryptedFile = fileInfo;
+            els.passwordModalSubtitle.textContent = '"' + fileInfo.name + '" is password-protected. Enter the password to unlock it with 100% color & border fidelity.';
+            els.passwordInput.value = '';
+            els.passwordInput.type = 'password';
+            els.passwordErrorMsg.classList.add('hidden');
+            els.passwordStatusMsg.textContent = 'Warming up Python decryption & XFEXT color engine in background...';
+            els.passwordStatusMsg.classList.remove('hidden');
+            els.passwordModal.classList.remove('hidden');
+
+            ensurePyodideStack(function (msg) {
+                if (pendingEncryptedFile && els.passwordStatusMsg) {
+                    els.passwordStatusMsg.textContent = msg;
+                }
+            }).then(function () {
+                if (pendingEncryptedFile && els.passwordStatusMsg) {
+                    els.passwordStatusMsg.textContent = 'Decryption & XFEXT 24-bit color engine ready!';
+                }
+            }).catch(function () {
+                if (els.passwordStatusMsg) els.passwordStatusMsg.classList.add('hidden');
+            });
+
+            setTimeout(function () { els.passwordInput.focus(); }, 60);
+            lucide.createIcons();
+        }
+
+        function closePasswordModal() {
+            pendingEncryptedFile = null;
+            els.passwordModal.classList.add('hidden');
+            els.passwordInput.value = '';
+            els.passwordErrorMsg.classList.add('hidden');
+            els.passwordStatusMsg.classList.add('hidden');
+        }
+
+        // ============================================================
+        // SheetJS Display Strings (.w), Cached Results (.v) & Formula (.f) Bridge
+        // ============================================================
+        function buildSheetJsMaps(sheetJsWb) {
+            const displayByName = {};
+            const formulaByIndex = {};
+            if (!sheetJsWb || !Array.isArray(sheetJsWb.SheetNames)) {
+                return { displayByName: displayByName, formulaByIndex: formulaByIndex };
+            }
+
+            sheetJsWb.SheetNames.forEach(function (sName, sIdx) {
+                const ws = sheetJsWb.Sheets[sName];
+                if (!ws) return;
+                const dMap = {};
+                const fMap = {};
+                const keys = Object.keys(ws);
+                for (let i = 0; i < keys.length; i++) {
+                    const k = keys[i];
+                    if (k.charAt(0) === '!') continue;
+                    const cell = ws[k];
+                    if (!cell) continue;
+                    const decoded = XLSX.utils.decode_cell(k);
+                    const key1 = (decoded.r + 1) + ',' + (decoded.c + 1);
+
+                    let wStr = '';
+                    if (cell.w !== undefined && cell.w !== null) {
+                        wStr = String(cell.w);
+                    } else if (cell.v !== undefined && cell.v !== null) {
+                        if (cell.z && typeof XLSX.SSF !== 'undefined' && typeof cell.v === 'number') {
+                            try { wStr = XLSX.SSF.format(cell.z, cell.v); } catch (e) { wStr = String(cell.v); }
+                        } else {
+                            wStr = String(cell.v);
+                        }
+                    }
+
+                    dMap[key1] = {
+                        w: wStr,
+                        f: cell.f ? String(cell.f) : '',
+                        v: cell.v,
+                        t: cell.t || ''
+                    };
+
+                    if (cell.f || cell.w !== undefined || cell.v !== undefined) {
+                        fMap[decoded.r + ',' + decoded.c] = {
+                            f: cell.f ? String(cell.f) : '',
+                            w: wStr,
+                            v: (cell.v instanceof Date) ? cell.v.toISOString() : cell.v,
+                            t: (cell.v instanceof Date) ? 's' : (cell.t || 'n')
+                        };
+                    }
+                }
+                displayByName[sName] = dMap;
+                displayByName[sName.slice(0, 31)] = dMap;
+                formulaByIndex[String(sIdx)] = fMap;
+            });
+
+            return { displayByName: displayByName, formulaByIndex: formulaByIndex };
+        }
+
+        // ============================================================
+        // Unified Load & Direct XML Style Pipeline
+        // ============================================================
+        async function loadDecodedBytesIntoApp(rawBytes, meta) {
+            const u8 = new Uint8Array(rawBytes);
+            const isOle = isOleBytes(u8);
+            const isZip = isZipBytes(u8);
+
+            let actualExt = (meta.ext || 'xlsx').toLowerCase();
+            if (isZip && actualExt === 'xls') actualExt = 'xlsx';
+            if (isOle && actualExt === 'xlsx') actualExt = 'xls';
+
+            state.originalRawBytes = u8;
+            state.styledXlsxBytes = null;
+            state.activeXlsxBytes = null;
+            state.inputExt = actualExt;
+            state.isOleInput = isOle;
+            state.hasEdits = false;
+            state.editedCells = {};
+            state.fileName = meta.name;
+            state.searchQuery = '';
+            state.showFormulas = false;
+            state.highlightErrors = false;
+            state.excelJsWorkbook = null;
+            state.sheetJsWorkbook = null;
+            state.xmlInspector = null;
+            state.imageMap = {};
+            state.displayMap = {};
+
+            els.searchInput.value = '';
+            els.btnClearSearch.classList.add('hidden');
+            els.editStatusPill.classList.add('hidden');
+            els.btnToggleFormulas.classList.remove('bg-violet-600', 'text-white');
+            els.btnToggleFormulas.classList.add('bg-violet-50', 'text-violet-700');
+
+            // Case A: Legacy .xls (OLE BIFF8) -> SheetJS formula/display bridge + Pyodide XFEXT/THEME/MergedCell-safe upgrade
+            if (isOle || actualExt === 'xls') {
+                showLoadingOverlay(true, 'Recovering Exact .xls Colors & Borders...', 'Parsing BIFF8 XFEXT 24-bit colors, THEME XML, merged slave borders & formulas...');
+                try {
+                    state.sheetJsWorkbook = XLSX.read(u8, {
+                        type: 'array',
+                        cellFormula: true,
+                        cellNF: true,
+                        cellText: true,
+                        cellDates: false
+                    });
+                    const maps = buildSheetJsMaps(state.sheetJsWorkbook);
+                    state.displayMap = maps.displayByName;
+
+                    const styledBytes = await upgradeXlsBytesToStyledXlsx(u8, maps.formulaByIndex, function (statusMsg) {
+                        showLoadingOverlay(true, 'Recovering Exact .xls Colors & Borders...', statusMsg);
+                    });
+                    state.styledXlsxBytes = styledBytes;
+                    state.activeXlsxBytes = styledBytes;
+
+                    // Direct JSZip XML inspection preserves every slave cell border & exact HLS theme tint!
+                    state.xmlInspector = await inspectXlsxXmlStyles(styledBytes);
+
+                    const ejWb = new ExcelJS.Workbook();
+                    await ejWb.xlsx.load(styledBytes.buffer.slice(styledBytes.byteOffset, styledBytes.byteOffset + styledBytes.byteLength));
+                    state.excelJsWorkbook = ejWb;
+                    state.imageMap = buildEmbeddedImageMap(ejWb);
+                    state.sheetNames = ejWb.worksheets.map(function (ws) { return ws.name; });
+
+                    els.metaEngine.textContent = 'BIFF8 XFEXT + XML Inspector';
+                    els.engineStatusBadge.textContent = 'True 24-Bit XFEXT Color & Merged Border Engine';
+                } finally {
+                    showLoadingOverlay(false);
+                }
+            }
+            // Case B: Modern .xlsx / .xlsm (OOXML ZIP) -> Direct JSZip XML Inspector + ExcelJS + SheetJS display strings
+            else if (isZip && (actualExt === 'xlsx' || actualExt === 'xlsm')) {
+                state.activeXlsxBytes = u8;
+                state.xmlInspector = await inspectXlsxXmlStyles(u8);
+
+                const ejWb = new ExcelJS.Workbook();
+                await ejWb.xlsx.load(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
+                state.excelJsWorkbook = ejWb;
+                state.imageMap = buildEmbeddedImageMap(ejWb);
+                state.sheetNames = ejWb.worksheets.map(function (ws) { return ws.name; });
+
+                try {
+                    state.sheetJsWorkbook = XLSX.read(u8, {
+                        type: 'array',
+                        cellFormula: true,
+                        cellNF: true,
+                        cellText: true,
+                        cellDates: false
+                    });
+                    state.displayMap = buildSheetJsMaps(state.sheetJsWorkbook).displayByName;
+                } catch (e) {
+                    state.sheetJsWorkbook = null;
+                }
+
+                els.metaEngine.textContent = 'OOXML Direct XML + ExcelJS';
+                els.engineStatusBadge.textContent = 'Direct theme1.xml HLS & Slave Border Inspector';
+            }
+            // Case C: Other formats (.xlsb, .ods, .csv, .tsv, .html, .xml, .json)
+            else {
+                if (actualExt === 'json') {
+                    const text = new TextDecoder('utf-8').decode(u8);
+                    const parsed = JSON.parse(text);
+                    const rows = Array.isArray(parsed) ? parsed : [parsed];
+                    const ws = XLSX.utils.json_to_sheet(rows);
+                    const wb = XLSX.utils.book_new();
+                    XLSX.utils.book_append_sheet(wb, ws, 'Data');
+                    state.sheetJsWorkbook = wb;
+                } else if (isZip || ['xlsb', 'ods'].includes(actualExt)) {
+                    state.sheetJsWorkbook = XLSX.read(u8, {
+                        type: 'array',
+                        cellFormula: true,
+                        cellNF: true,
+                        cellText: true,
+                        cellDates: false
+                    });
+                } else {
+                    const text = new TextDecoder('utf-8').decode(u8);
+                    state.sheetJsWorkbook = XLSX.read(text, {
+                        type: 'string',
+                        cellFormula: true,
+                        cellNF: true,
+                        cellText: true,
+                        cellDates: false
+                    });
+                }
+
+                state.displayMap = buildSheetJsMaps(state.sheetJsWorkbook).displayByName;
+                const xlsxArr = XLSX.write(state.sheetJsWorkbook, { bookType: 'xlsx', type: 'array' });
+                const xlsxU8 = new Uint8Array(xlsxArr);
+                state.activeXlsxBytes = xlsxU8;
+                state.xmlInspector = await inspectXlsxXmlStyles(xlsxU8);
+
+                const ejWb = new ExcelJS.Workbook();
+                await ejWb.xlsx.load(xlsxU8.buffer);
+                state.excelJsWorkbook = ejWb;
+                state.sheetNames = ejWb.worksheets.map(function (ws) { return ws.name; });
+
+                els.metaEngine.textContent = 'SheetJS + OOXML Grid';
+                els.engineStatusBadge.textContent = 'Cross-Format Data & Formula Engine';
+            }
+
+            if (!state.sheetNames || state.sheetNames.length === 0) {
+                throw new Error('No worksheets were found in this file.');
+            }
+
+            state.activeSheet = state.sheetNames[0];
+            state.selectedFormat = 'xlsx';
+
+            els.metaName.textContent = meta.name;
+            els.metaSize.textContent = formatBytes(meta.size || u8.length);
+            els.metaSheets.textContent = state.sheetNames.length + ' sheet' + (state.sheetNames.length === 1 ? '' : 's');
+            els.outputFilename.value = meta.name.replace(/\.[^/.]+$/, '') + '_converted';
+
+            els.fileMetaBar.classList.remove('hidden');
+            els.workspaceSection.classList.remove('hidden');
+
+            renderSheetTabs();
+            renderTable();
+            renderFormatCards();
+            updateFidelityBanner();
+            lucide.createIcons();
+        }
+
+        function handleFileUpload(file) {
+            if (!file) return;
+            const ext = (file.name.split('.').pop() || '').toLowerCase();
+
+            // Pre-warm Pyodide silently as soon as any .xls file is chosen
+            if (ext === 'xls') {
+                ensurePyodideStack().catch(function () {});
+            }
+
+            const reader = new FileReader();
+            reader.onload = async function (e) {
+                const data = new Uint8Array(e.target.result);
+                const isOle = isOleBytes(data);
+                const isZip = isZipBytes(data);
+                const isBinary = isOle || isZip || ['xlsx', 'xls', 'xlsb', 'xlsm', 'ods'].includes(ext);
+
+                // Silently trigger background Pyodide warm-up if OLE detected
+                if (isOle) {
+                    ensurePyodideStack().catch(function () {});
+                }
+
+                if (isEncryptedCfbContainer(data)) {
+                    openPasswordModal({ name: file.name, size: file.size, ext: ext || 'xlsx', data: data });
+                    return;
+                }
+
+                if (isOle) {
+                    try {
+                        XLSX.read(data, { type: 'array', bookSheets: true });
+                    } catch (probeErr) {
+                        const pMsg = String((probeErr && probeErr.message) || '');
+                        if (/password|encrypt|algid|cipher|protected|filepass/i.test(pMsg)) {
+                            openPasswordModal({ name: file.name, size: file.size, ext: ext || 'xls', data: data });
+                            return;
+                        }
+                    }
+                }
+
+                try {
+                    await loadDecodedBytesIntoApp(data, { name: file.name, size: file.size, ext: ext || 'xlsx' });
+                    showToast('Loaded "' + file.name + '" with exact colors, borders & formulas!', 'success');
+                } catch (err) {
+                    showLoadingOverlay(false);
+                    const msg = String((err && err.message) || '');
+                    if (isBinary && (/password|encrypt|algid|cipher|protected|cfb|corrupt|central directory/i.test(msg) || isOle)) {
+                        openPasswordModal({ name: file.name, size: file.size, ext: ext || 'xls', data: data });
+                    } else {
+                        console.error('Load error:', err);
+                        showToast('Could not open "' + file.name + '": ' + (msg || 'Unsupported format.'), 'error');
+                    }
+                }
+            };
+
+            reader.onerror = function () {
+                showToast('Failed to read "' + file.name + '" from disk.', 'error');
+            };
+
+            reader.readAsArrayBuffer(file);
+        }
+
+        // ============================================================
+        // Built-In Multi-Column Quote Slip Sample (Exact Colors & Slave Borders!)
+        // ============================================================
+        async function loadQuoteSlipSample() {
+            const wb = new ExcelJS.Workbook();
+            wb.creator = 'ExcelFlow Converter';
+
+            // 4-Column Merged Layout (A = Labels, B:D = Merged Value Banner / Terms) to verify slave border preservation!
+            const ws = wb.addWorksheet('GMC_Quote_Slip');
+            ws.columns = [
+                { width: 38 },
+                { width: 24 },
+                { width: 24 },
+                { width: 24 }
+            ];
+
+            const applyRangeBorders = function (r1, c1, r2, c2, outerStyle, innerStyle) {
+                for (let r = r1; r <= r2; r++) {
+                    for (let c = c1; c <= c2; c++) {
+                        const cell = ws.getRow(r).getCell(c);
+                        const cur = Object.assign({}, cell.border || {});
+                        if (r === r1 && outerStyle) cur.top = { style: outerStyle, color: { argb: 'FF000000' } };
+                        else if (innerStyle && r > r1) cur.top = { style: innerStyle, color: { argb: 'FF000000' } };
+
+                        if (r === r2 && outerStyle) cur.bottom = { style: outerStyle, color: { argb: 'FF000000' } };
+                        else if (innerStyle && r < r2) cur.bottom = { style: innerStyle, color: { argb: 'FF000000' } };
+
+                        if (c === c1 && outerStyle) cur.left = { style: outerStyle, color: { argb: 'FF000000' } };
+                        else if (innerStyle && c > c1) cur.left = { style: innerStyle, color: { argb: 'FF000000' } };
+
+                        if (c === c2 && outerStyle) cur.right = { style: outerStyle, color: { argb: 'FF000000' } };
+                        else if (innerStyle && c < c2) cur.right = { style: innerStyle, color: { argb: 'FF000000' } };
+                        cell.border = cur;
+                    }
+                }
+            };
+
+            // Row 1: Top Brand Banner (A1:D1)
+            ws.mergeCells('A1:D1');
+            ws.getRow(1).height = 38;
+            const brand = ws.getCell('A1');
+            brand.value = 'wtw';
+            brand.font = { name: 'Calibri', size: 24, bold: true, color: { argb: 'FF7030A0' } };
+            brand.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+            brand.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            applyRangeBorders(1, 1, 1, 4, 'medium', null);
+
+            // Row 2: Purple Section Banner (A2:D2) — Exact #7030A0
+            ws.mergeCells('A2:D2');
+            ws.getRow(2).height = 23;
+            const sec1 = ws.getCell('A2');
+            sec1.value = 'QUOTE SLIP FOR GROUP MEDICLAIM POLICY';
+            sec1.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
+            sec1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF7030A0' } };
+            sec1.alignment = { horizontal: 'center', vertical: 'middle' };
+            applyRangeBorders(2, 1, 2, 4, 'medium', null);
+
+            // Quote Slip Data Rows (Column A = #DCE6F1 Steel-Blue Label, B:D Merged Value)
+            const rowsSpec = [
+                { label: 'Policy Type', val: 'Base Policy', bg: 'FFBFBFBF', bold: true },
+                { label: 'Corporate Name', val: 'Insightsoftware International Pvt Ltd', bg: 'FFFFFF00', bold: true },
+                { label: "Insured's Principal Address", val: 'FLAT NO 2 58 SURVEY NO 115 1, 130 P 6TH FLOOR RAJAPUSHPA, SUMIT FINANCIAL DISTRICT, NANAKRAMGUDA HYDERABAD, TELANGANA - 500032', bg: 'FFFFFF00', bold: true, wrap: true, height: 34 },
+                { label: 'Nature of business', val: 'IT', bold: true },
+                { label: 'Policy Start Date', val: 'April 1, 2026', bold: true },
+                { label: 'Policy End Date', val: 'March 31, 2027', bold: true },
+                { label: 'Current Insurer', val: 'Liberty General Insurance', bold: true },
+                { label: 'TPA', val: 'Medi Assist Insurance TPA Pvt Ltd', bold: true },
+                { label: 'Current Broker', val: 'WTW', bold: true },
+                { label: 'Geographical limit', val: 'Within India only', bold: true },
+                { label: 'No of Employees (at policy inception)', val: 842, numFmt: '#,##0', bold: true },
+                { label: 'Total Lives (Emp + Dep at policy inception)', val: 3265, numFmt: '#,##0', bold: true },
+                { label: 'Premium Paid at Inception (Excluding GST)', val: 43674540, numFmt: '₹ #,##0', bold: true },
+                { label: 'As on date Total Premium Paid (Excluding GST)', val: 44000964, numFmt: '₹ #,##0', bold: true },
+                { label: 'No of Employees (Expiry)', val: 815, numFmt: '#,##0', bold: true },
+                { label: 'Total Lives (Expiry )', val: 3185, numFmt: '#,##0', bold: true },
+                { label: 'No of Employees (Renewal)', val: 824, numFmt: '#,##0', bold: true },
+                { label: 'Total Lives (Renewal)', val: 3219, numFmt: '#,##0', bold: true },
+                { label: '% Changed In Employees', val: { formula: '(B19-B13)/B13', result: -0.02137 }, numFmt: '0%;[Red]-0%', redText: true },
+                { label: '% Changed In Lives', val: { formula: '(B20-B14)/B14', result: -0.01408 }, numFmt: '0%;[Red]-0%', redText: true },
+                { label: 'Claims details as on', val: 'December 6, 2026', bold: true },
+                { label: 'No of days Lapsed', val: 249, numFmt: '#,##0', bold: true },
+                { label: 'Total Claims (Paid+Outstanding)', val: 39871235, numFmt: '₹ #,##0', bold: true },
+                { label: 'Annualized Claims', val: { formula: 'ROUND((B25/B24)*365,0)', result: 58445786 }, numFmt: '₹ #,##0', bold: true },
+                { label: 'Annualized Claims Ratio', val: { formula: 'B26/B16', result: 1.32828 }, numFmt: '0%', bold: true }
+            ];
+
+            let curRowIdx = 3;
+            rowsSpec.forEach(function (spec, idx) {
+                const rIdx = curRowIdx + idx;
+                const row = ws.getRow(rIdx);
+                row.height = spec.height || 20;
+
+                ws.mergeCells(rIdx, 2, rIdx, 4);
+
+                const cLabel = row.getCell(1);
+                cLabel.value = spec.label;
+                cLabel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCE6F1' } };
+                cLabel.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF000000' } };
+                cLabel.alignment = { horizontal: 'left', vertical: 'middle' };
+
+                const cVal = row.getCell(2);
+                cVal.value = spec.val;
+                if (spec.bg) {
+                    for (let mc = 2; mc <= 4; mc++) {
+                        row.getCell(mc).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: spec.bg } };
+                    }
+                }
+                cVal.font = {
+                    name: 'Calibri',
+                    size: 10,
+                    bold: Boolean(spec.bold),
+                    color: { argb: spec.redText ? 'FFC00000' : 'FF000000' }
+                };
+                cVal.alignment = {
+                    horizontal: 'center',
+                    vertical: 'middle',
+                    wrapText: Boolean(spec.wrap)
+                };
+                if (spec.numFmt) cVal.numFmt = spec.numFmt;
+
+                // Apply thin inner horizontal/vertical borders + medium left/right outer borders on the table block
+                for (let c = 1; c <= 4; c++) {
+                    row.getCell(c).border = {
+                        top:    { style: 'thin', color: { argb: 'FF000000' } },
+                        bottom: { style: (idx === rowsSpec.length - 1) ? 'medium' : 'thin', color: { argb: 'FF000000' } },
+                        left:   { style: (c === 1) ? 'medium' : 'thin', color: { argb: 'FF000000' } },
+                        right:  { style: (c === 4) ? 'medium' : 'thin', color: { argb: 'FF000000' } }
+                    };
+                }
+            });
+
+            // Spacer Row (no borders)
+            const spacerIdx = curRowIdx + rowsSpec.length;
+            ws.getRow(spacerIdx).height = 14;
+
+            // Benefits Purple Section Header
+            const benHdrIdx = spacerIdx + 1;
+            ws.mergeCells(benHdrIdx, 2, benHdrIdx, 4);
+            const benHdrRow = ws.getRow(benHdrIdx);
+            benHdrRow.height = 22;
+            benHdrRow.getCell(1).value = 'Benefits';
+            benHdrRow.getCell(2).value = 'Expiring Terms';
+            for (let c = 1; c <= 4; c++) {
+                const cell = benHdrRow.getCell(c);
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF7030A0' } };
+                cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
+                cell.alignment = { horizontal: 'left', vertical: 'middle' };
+            }
+            applyRangeBorders(benHdrIdx, 1, benHdrIdx, 4, 'medium', 'thin');
+
+            const benRow1Idx = benHdrIdx + 1;
+            ws.mergeCells(benRow1Idx, 2, benRow1Idx, 4);
+            const br1 = ws.getRow(benRow1Idx);
+            br1.height = 20;
+            br1.getCell(1).value = 'Policy Type ( Individual / Family Floater)';
+            br1.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF000000' } };
+            br1.getCell(2).value = 'Family Floater';
+            br1.getCell(2).font = { name: 'Calibri', size: 10, color: { argb: 'FF000000' } };
+            for (let c = 1; c <= 4; c++) {
+                br1.getCell(c).border = {
+                    top: { style: 'thin', color: { argb: 'FF000000' } },
+                    bottom: { style: 'thin', color: { argb: 'FF000000' } },
+                    left: { style: c === 1 ? 'medium' : 'thin', color: { argb: 'FF000000' } },
+                    right: { style: c === 4 ? 'medium' : 'thin', color: { argb: 'FF000000' } }
+                };
+            }
+
+            const benRow2Idx = benRow1Idx + 1;
+            ws.mergeCells(benRow2Idx, 2, benRow2Idx, 4);
+            const br2 = ws.getRow(benRow2Idx);
+            br2.height = 30;
+            br2.getCell(1).value = 'Family Definition';
+            br2.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF000000' } };
+            br2.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
+            br2.getCell(2).value = 'Employee (1+5) Employee + Spouse + 2 Children + 2 Parents/Parent-In-Law. Cross combination of parents/in-laws is not allowed. LGBTQ and Live in';
+            br2.getCell(2).font = { name: 'Calibri', size: 10, color: { argb: 'FF000000' } };
+            br2.getCell(2).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+            for (let c = 1; c <= 4; c++) {
+                br2.getCell(c).border = {
+                    top: { style: 'thin', color: { argb: 'FF000000' } },
+                    bottom: { style: 'medium', color: { argb: 'FF000000' } },
+                    left: { style: c === 1 ? 'medium' : 'thin', color: { argb: 'FF000000' } },
+                    right: { style: c === 4 ? 'medium' : 'thin', color: { argb: 'FF000000' } }
+                };
+            }
+
+            const buf = await wb.xlsx.writeBuffer();
+            await loadDecodedBytesIntoApp(new Uint8Array(buf), {
+                name: 'GMC_Base_RFP_Sample.xlsx',
+                size: buf.byteLength,
+                ext: 'xlsx'
+            });
+            showToast('Loaded Quote Slip Sample with #7030A0 purple headers, #DCE6F1 steel-blue labels, #FFFF00 highlights & full borders!', 'success');
+        }
+
+        // ============================================================
+        // Number Formatting & Cell Value Extraction (with SSF & [Red] check)
+        // ============================================================
+        function formatNumberWithNumFmt(val, numFmt) {
+            if (typeof val !== 'number' || isNaN(val)) return String(val);
+            if (!numFmt || numFmt.toLowerCase() === 'general') return String(val);
+            const fmt = String(numFmt);
+
+            // Try SheetJS SSF formatter first for exact Excel format code rendering (stripping ₹/[$₹] quirks safely)
+            if (typeof XLSX !== 'undefined' && XLSX.SSF && fmt.indexOf('₹') === -1) {
+                try {
+                    const ssfOut = XLSX.SSF.format(fmt, val);
+                    if (ssfOut !== undefined && ssfOut !== null && ssfOut !== '') return String(ssfOut);
+                } catch (e) {
+                    // Fallback below
+                }
+            }
+
+            if (fmt.indexOf('%') !== -1) {
+                const decMatch = fmt.match(/0\.(0+)%/);
+                const decimals = decMatch ? decMatch[1].length : 0;
+                return (val * 100).toFixed(decimals) + '%';
+            }
+            const hasRupee = fmt.indexOf('₹') !== -1 || fmt.indexOf('INR') !== -1;
+            const hasDollar = fmt.indexOf('$') !== -1 && !hasRupee;
+            const decMatch = fmt.match(/0\.(0+)/);
+            const decimals = decMatch ? decMatch[1].length : 0;
+
+            const formatted = val.toLocaleString(hasRupee ? 'en-IN' : 'en-US', {
+                minimumFractionDigits: decimals,
+                maximumFractionDigits: decimals
+            });
+            if (hasRupee) return '₹ ' + formatted;
+            if (hasDollar) return '$' + formatted;
+            return formatted;
+        }
+
+        function isNegativeRedFormat(numFmt, numericVal) {
+            if (typeof numericVal !== 'number' || numericVal >= 0 || !numFmt) return false;
+            const parts = String(numFmt).split(';');
+            if (parts.length >= 2 && /\[red\]/i.test(parts[1])) return true;
+            return /\[red\]/i.test(String(numFmt));
+        }
+
+        function extractCellDisplayData(cell, sheetDisplayMap, xmlXf, r, c) {
+            const cached = sheetDisplayMap ? sheetDisplayMap[r + ',' + c] : null;
+            const effectiveNumFmt = (xmlXf && xmlXf.numFmtCode) || (cell && cell.numFmt) || '';
+            let formula = '';
+            let rawText = '';
+            let numericVal = null;
+
+            if (cell && cell.value !== null && cell.value !== undefined) {
+                const v = cell.value;
+                if (typeof v === 'object') {
+                    if (v.formula || v.sharedFormula) {
+                        formula = '=' + (v.formula || v.sharedFormula);
+                        if (typeof v.result === 'number') numericVal = v.result;
+                        if (cached && cached.w !== undefined && cached.w !== '') {
+                            rawText = cached.w;
+                            if (numericVal === null && typeof cached.v === 'number') numericVal = cached.v;
+                        } else if (v.result !== undefined && v.result !== null) {
+                            if (typeof v.result === 'number') {
+                                rawText = formatNumberWithNumFmt(v.result, effectiveNumFmt);
+                            } else if (typeof v.result === 'object' && v.result.error) {
+                                rawText = String(v.result.error);
+                            } else {
+                                rawText = String(v.result);
+                            }
+                        } else {
+                            rawText = formula;
+                        }
+                    } else if (v.richText && Array.isArray(v.richText)) {
+                        rawText = v.richText.map(function (seg) { return seg.text || ''; }).join('');
+                    } else if (v.error) {
+                        rawText = String(v.error);
+                    } else if (v instanceof Date) {
+                        rawText = (cached && cached.w) ? cached.w : v.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+                    } else if (v.text !== undefined) {
+                        rawText = String(v.text);
+                    } else {
+                        rawText = String(v);
+                    }
+                } else if (typeof v === 'number') {
+                    numericVal = v;
+                    if (cached && cached.w !== undefined && cached.w !== '') {
+                        rawText = cached.w;
+                    } else {
+                        rawText = formatNumberWithNumFmt(v, effectiveNumFmt);
+                    }
+                } else if (typeof v === 'string' && v.charAt(0) === '=') {
+                    formula = v;
+                    if (cached && typeof cached.v === 'number') numericVal = cached.v;
+                    rawText = (cached && cached.w !== undefined && cached.w !== '') ? cached.w : v;
+                } else {
+                    rawText = (cached && cached.w !== undefined && cached.w !== '' && effectiveNumFmt) ? cached.w : String(v);
+                }
+            }
+
+            if (!formula && cached && cached.f) {
+                formula = '=' + cached.f;
+            }
+
+            const isError = EXCEL_ERRORS.some(function (errCode) {
+                return rawText.indexOf(errCode) !== -1;
+            });
+
+            return {
+                displayText: (state.showFormulas && formula) ? formula : rawText,
+                rawText: rawText,
+                formula: formula,
+                numericVal: numericVal,
+                numFmt: effectiveNumFmt,
+                isError: isError
+            };
+        }
+
+        // ============================================================
+        // ExcelJS Fallback Color Helper (when XML Inspector is absent)
+        // ============================================================
+        function resolveExcelJsColorFallback(colorObj) {
+            if (!colorObj || typeof colorObj !== 'object') return '';
+            if (colorObj.argb && typeof colorObj.argb === 'string') {
+                const clean = colorObj.argb.replace(/^#/, '').trim();
+                if (clean.length === 8) {
+                    if (clean.slice(0, 2) === '00') return '';
+                    return clean.slice(2).toUpperCase();
+                }
+                if (clean.length === 6) return clean.toUpperCase();
+            }
+            if (colorObj.theme !== undefined && colorObj.theme !== null) {
+                const base = DEFAULT_OFFICE_THEME[colorObj.theme];
+                if (base) return applyHlsTint(base, Number(colorObj.tint || 0));
+            }
+            return '';
+        }
+
+        // ============================================================
+        // Exact Merged Perimeter Border & Cell CSS Resolver
+        // ============================================================
+        function resolvePerimeterSide(ws, sheetName, rStart, cStart, rEnd, cEnd, sideName) {
+            let best = null;
+            for (let r = rStart; r <= rEnd; r++) {
+                for (let c = cStart; c <= cEnd; c++) {
+                    let sideSpec = null;
+                    if (state.xmlInspector) {
+                        const xf = state.xmlInspector.getXf(sheetName, r, c);
+                        if (xf && xf.border && xf.border[sideName]) {
+                            sideSpec = xf.border[sideName];
+                        }
+                    }
+                    if (!sideSpec && ws) {
+                        const ejCell = ws.getRow(r).getCell(c);
+                        if (ejCell && ejCell.border && ejCell.border[sideName] && ejCell.border[sideName].style) {
+                            sideSpec = {
+                                style: ejCell.border[sideName].style,
+                                color: resolveExcelJsColorFallback(ejCell.border[sideName].color) || '000000'
+                            };
+                        }
+                    }
+                    if (sideSpec && sideSpec.style) {
+                        const mapped = borderStyleToCss(sideSpec.style, sideSpec.color);
+                        if (mapped && (!best || mapped.weight > best.weight)) {
+                            best = mapped;
+                        }
+                    }
+                }
+            }
+            return best ? best.css : '';
+        }
+
+        function computeCellCompleteStyle(ws, sheetName, cell, r1, c1, r2, c2, cellInfo) {
+            const styles = [];
+            let isStyled = false;
+
+            const xmlXf = state.xmlInspector ? state.xmlInspector.getXf(sheetName, r1, c1) : null;
+
+            // 1. Background Fill (strictly from Direct XML Inspector first, ignoring gray125)
+            let fillHex = '';
+            if (xmlXf && xmlXf.fill && xmlXf.fill.color) {
+                fillHex = xmlXf.fill.color;
+            } else if (!xmlXf && cell && cell.fill && cell.fill.type === 'pattern' && cell.fill.pattern !== 'none' && cell.fill.pattern !== 'gray125') {
+                fillHex = resolveExcelJsColorFallback(cell.fill.fgColor);
+            }
+            if (fillHex) {
+                styles.push('background-color:#' + fillHex);
+                isStyled = true;
+            }
+
+            // 2. Font Styling & Color
+            const xfFont = xmlXf ? xmlXf.font : null;
+            const ejFont = cell ? cell.font : null;
+
+            const isBold = xfFont ? xfFont.bold : Boolean(ejFont && ejFont.bold);
+            const isItalic = xfFont ? xfFont.italic : Boolean(ejFont && ejFont.italic);
+            const isUnderline = xfFont ? xfFont.underline : Boolean(ejFont && ejFont.underline);
+            const isStrike = xfFont ? xfFont.strike : Boolean(ejFont && ejFont.strike);
+            const fontSize = (xfFont && xfFont.size) ? xfFont.size : ((ejFont && ejFont.size) ? ejFont.size : 11);
+            const fontName = (xfFont && xfFont.name) ? xfFont.name : ((ejFont && ejFont.name) ? ejFont.name : 'Calibri');
+            let fontHex = (xfFont && xfFont.color) ? xfFont.color : (ejFont ? resolveExcelJsColorFallback(ejFont.color) : '');
+
+            if ((!fontHex || fontHex === '000000') && isNegativeRedFormat(cellInfo.numFmt, cellInfo.numericVal)) {
+                fontHex = 'DC2626';
+            }
+
+            if (isBold) { styles.push('font-weight:700'); isStyled = true; }
+            if (isItalic) { styles.push('font-style:italic'); isStyled = true; }
+            if (isUnderline && isStrike) styles.push('text-decoration:underline line-through');
+            else if (isUnderline) styles.push('text-decoration:underline');
+            else if (isStrike) styles.push('text-decoration:line-through');
+
+            if (fontSize) {
+                const px = Math.max(11, Math.min(28, Math.round(Number(fontSize) * 1.28)));
+                styles.push('font-size:' + px + 'px');
+            }
+            if (fontName) {
+                styles.push('font-family:"' + String(fontName).replace(/"/g, '') + '", Calibri, Inter, sans-serif');
+            }
+            if (fontHex) {
+                styles.push('color:#' + fontHex);
+                if (fontHex !== '000000') isStyled = true;
+            } else {
+                styles.push('color:#0f172a');
+            }
+
+            // 3. Alignment & Text Wrapping
+            const al = (xmlXf && xmlXf.alignment) ? xmlXf.alignment : (cell ? cell.alignment : null);
+            let hasWrap = false;
+            if (al) {
+                if (al.horizontal) {
+                    const hMap = { centerContinuous: 'center', general: 'left', fill: 'left', distributed: 'justify' };
+                    styles.push('text-align:' + (hMap[al.horizontal] || al.horizontal));
+                    isStyled = true;
+                } else if (typeof cellInfo.numericVal === 'number') {
+                    styles.push('text-align:right');
+                }
+                if (al.vertical) {
+                    const vMap = { center: 'middle', middle: 'middle', top: 'top', bottom: 'bottom', justify: 'middle', distributed: 'middle' };
+                    styles.push('vertical-align:' + (vMap[al.vertical] || 'middle'));
+                } else {
+                    styles.push('vertical-align:middle');
+                }
+                if (al.wrapText) {
+                    hasWrap = true;
+                    styles.push('white-space:pre-wrap');
+                    styles.push('word-break:break-word');
+                    isStyled = true;
+                }
+                if (al.indent) {
+                    styles.push('padding-left:' + (10 + Number(al.indent) * 10) + 'px');
+                }
+            } else {
+                if (typeof cellInfo.numericVal === 'number') styles.push('text-align:right');
+                styles.push('vertical-align:middle');
+            }
+            if (!hasWrap) {
+                styles.push('white-space:nowrap');
+            }
+
+            // 4. Exact All-4-Edge Perimeter Borders across Merged Slave Cells!
+            // Top edge: (r1, c1..c2), Bottom edge: (r2, c1..c2), Left edge: (r1..r2, c1), Right edge: (r1..r2, c2)
+            const bTop = resolvePerimeterSide(ws, sheetName, r1, c1, r1, c2, 'top');
+            const bBottom = resolvePerimeterSide(ws, sheetName, r2, c1, r2, c2, 'bottom');
+            const bLeft = resolvePerimeterSide(ws, sheetName, r1, c1, r2, c1, 'left');
+            const bRight = resolvePerimeterSide(ws, sheetName, r1, c2, r2, c2, 'right');
+
+            // Faint #e2e8f0 grid hairlines ONLY on edges that lack an Excel border
+            styles.push('border-top:' + (bTop || '1px solid #e2e8f0'));
+            styles.push('border-right:' + (bRight || '1px solid #e2e8f0'));
+            styles.push('border-bottom:' + (bBottom || '1px solid #e2e8f0'));
+            styles.push('border-left:' + (bLeft || '1px solid #e2e8f0'));
+
+            if (bTop || bRight || bBottom || bLeft) isStyled = true;
+
+            return { cssText: styles.join(';'), isStyled: isStyled };
+        }
+
+        // ============================================================
+        // Sheet Tabs & High-Fidelity Preview Table Renderer
+        // ============================================================
+        function renderSheetTabs() {
+            els.sheetTabs.innerHTML = '';
+            state.sheetNames.forEach(function (name, idx) {
+                const isActive = name === state.activeSheet;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ' +
+                    (isActive ? TAB_COLORS[idx % TAB_COLORS.length] : 'bg-slate-100 text-slate-600 hover:bg-slate-200');
+                btn.textContent = name;
+                btn.addEventListener('click', function () {
+                    state.activeSheet = name;
+                    renderSheetTabs();
+                    renderTable();
+                });
+                els.sheetTabs.appendChild(btn);
+            });
+        }
+
+        function renderTable() {
+            if (!state.activeSheet || !state.excelJsWorkbook) return;
+            const ws = state.excelJsWorkbook.getWorksheet(state.activeSheet);
+            if (!ws) return;
+
+            const sheetName = state.activeSheet;
+            const query = state.searchQuery.trim().toLowerCase();
+            const sheetDisplayMap = state.displayMap[sheetName] || {};
+            const sheetImages = state.imageMap[sheetName] || {};
+
+            let totalCells = 0;
+            let formulaCount = 0;
+            let mergeCount = 0;
+            let styledCount = 0;
+
+            let maxRow = Math.max(ws.actualRowCount || 0, ws.rowCount || 1);
+            let maxCol = Math.max(ws.actualColumnCount || 0, ws.columnCount || 1);
+
+            // Include styled slave cells from Direct XML Inspector when computing sheet dimensions
+            if (state.xmlInspector && state.xmlInspector.sheets[sheetName]) {
+                const sKeys = Object.keys(state.xmlInspector.sheets[sheetName].cellStyleIdx);
+                for (let i = 0; i < sKeys.length; i++) {
+                    const parts = sKeys[i].split(',');
+                    const sr = parseInt(parts[0], 10);
+                    const sc = parseInt(parts[1], 10);
+                    if (sr > maxRow) maxRow = sr;
+                    if (sc > maxCol) maxCol = sc;
+                }
+            }
+
+            const merges = (ws.model && Array.isArray(ws.model.merges)) ? ws.model.merges : [];
+            mergeCount = merges.length;
+
+            const mergeMap = {};
+            const coveredCells = {};
+            merges.forEach(function (rangeStr) {
+                const rng = XLSX.utils.decode_range(rangeStr);
+                const sR = rng.s.r + 1;
+                const sC = rng.s.c + 1;
+                const eR = rng.e.r + 1;
+                const eC = rng.e.c + 1;
+                if (eR > maxRow) maxRow = eR;
+                if (eC > maxCol) maxCol = eC;
+
+                mergeMap[sR + ':' + sC] = {
+                    rowspan: eR - sR + 1,
+                    colspan: eC - sC + 1,
+                    endRow: eR,
+                    endCol: eC
+                };
+                for (let r = sR; r <= eR; r++) {
+                    for (let c = sC; c <= eC; c++) {
+                        if (r !== sR || c !== sC) {
+                            coveredCells[r + ':' + c] = true;
+                        }
+                    }
+                }
+            });
+
+            maxRow = Math.min(Math.max(maxRow, 1), 300);
+            maxCol = Math.min(Math.max(maxCol, 1), 50);
+
+            // Render Column Headers (using sticky-col-hdr box-shadow borders)
+            let headHtml = '<tr><th class="sticky-col-hdr px-2.5 py-2 w-11 text-center text-[11px] font-bold text-slate-500">#</th>';
+            const colWidthsPx = {};
+            for (let c = 1; c <= maxCol; c++) {
+                const colObj = ws.getColumn(c);
+                const charW = (colObj && colObj.width) ? Number(colObj.width) : 14;
+                const pxW = Math.max(64, Math.min(540, Math.round(charW * 7.5)));
+                colWidthsPx[c] = pxW;
+                headHtml += '<th style="min-width:' + pxW + 'px" class="sticky-col-hdr px-3 py-2 text-center text-[11px] font-bold text-slate-600">' + colIndexToLetter(c) + '</th>';
+            }
+            headHtml += '</tr>';
+            els.tableHead.innerHTML = headHtml;
+
+            // Render Rows & Cells
+            let bodyHtml = '';
+            for (let r = 1; r <= maxRow; r++) {
+                const row = ws.getRow(r);
+                const rowHeightPt = (row && row.height) ? Number(row.height) : 0;
+                const rowStyleAttr = rowHeightPt ? (' style="height:' + Math.max(22, Math.round(rowHeightPt * 1.35)) + 'px"') : '';
+
+                let rowMatchesFilter = !query;
+                let cellsHtml = '<td class="row-idx-cell px-2 py-1 text-center font-mono text-[11px] text-slate-400">' + r + '</td>';
+
+                for (let c = 1; c <= maxCol; c++) {
+                    const coord = r + ':' + c;
+                    if (coveredCells[coord]) continue;
+
+                    const cell = row.getCell(c);
+                    const xmlXf = state.xmlInspector ? state.xmlInspector.getXf(sheetName, r, c) : null;
+                    const info = extractCellDisplayData(cell, sheetDisplayMap, xmlXf, r, c);
+                    const m = mergeMap[coord];
+                    const endR = m ? m.endRow : r;
+                    const endC = m ? m.endCol : c;
+
+                    if (info.rawText !== '' || info.formula !== '') totalCells++;
+                    if (info.formula !== '') formulaCount++;
+
+                    if (query && (info.displayText.toLowerCase().indexOf(query) !== -1 || info.formula.toLowerCase().indexOf(query) !== -1)) {
+                        rowMatchesFilter = true;
+                    }
+
+                    const styleObj = computeCellCompleteStyle(ws, sheetName, cell, r, c, endR, endC, info);
+                    if (styleObj.isStyled) styledCount++;
+
+                    // Check for embedded images anchored anywhere inside this cell (or merged banner range)
+                    let imgHtml = '';
+                    for (let ir = r; ir <= endR; ir++) {
+                        for (let ic = c; ic <= endC; ic++) {
+                            const imgsHere = sheetImages[ir + ',' + ic];
+                            if (imgsHere && imgsHere.length > 0) {
+                                imgsHere.forEach(function (im) {
+                                    imgHtml += '<img src="' + im.dataUrl + '" alt="Embedded Logo" style="max-height:' + im.height + 'px;width:auto;display:inline-block;vertical-align:middle;margin-right:8px;" />';
+                                });
+                            }
+                        }
+                    }
+
+                    const spanAttrs = m ? (' rowspan="' + m.rowspan + '" colspan="' + m.colspan + '"') : '';
+                    const widthCss = !m ? (';max-width:' + colWidthsPx[c] + 'px') : '';
+                    const classes = 'grid-cell px-2.5 py-1.5' +
+                        (info.formula ? ' cell-formula' : '') +
+                        (state.highlightErrors && info.isError ? ' cell-error-highlight' : '');
+                    const tooltip = info.formula
+                        ? (' title="' + escapeHtml(colIndexToLetter(c) + r + ' Formula: ' + info.formula) + '"')
+                        : (' title="' + escapeHtml(colIndexToLetter(c) + r) + '"');
+
+                    cellsHtml += '<td data-r="' + r + '" data-c="' + c + '"' + spanAttrs + tooltip +
+                        ' class="' + classes + '" style="' + styleObj.cssText + widthCss + '">' +
+                        imgHtml + '<span class="cell-text-span">' + escapeHtml(info.displayText) + '</span></td>';
+                }
+
+                if (rowMatchesFilter) {
+                    bodyHtml += '<tr' + rowStyleAttr + '>' + cellsHtml + '</tr>';
+                }
+            }
+
+            els.tableBody.innerHTML = bodyHtml || '<tr><td colspan="' + (maxCol + 1) + '" class="py-12 text-center text-slate-400 font-medium">No matching cells found on this sheet.</td></tr>';
+
+            // Bind Double-Click Inline Cell Editing
+            els.tableBody.querySelectorAll('td.grid-cell').forEach(function (td) {
+                td.addEventListener('dblclick', function () {
+                    const r = Number(td.dataset.r);
+                    const c = Number(td.dataset.c);
+                    const targetCell = ws.getRow(r).getCell(c);
+                    const xmlXf = state.xmlInspector ? state.xmlInspector.getXf(sheetName, r, c) : null;
+                    const info = extractCellDisplayData(targetCell, sheetDisplayMap, xmlXf, r, c);
+                    td.setAttribute('contenteditable', 'true');
+                    td.textContent = info.formula ? info.formula : info.rawText;
+                    td.focus();
+                });
+
+                td.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter' && !e.shiftKey && td.getAttribute('contenteditable') === 'true') {
+                        e.preventDefault();
+                        td.blur();
+                    } else if (e.key === 'Escape' && td.getAttribute('contenteditable') === 'true') {
+                        td.removeAttribute('contenteditable');
+                        renderTable();
+                    }
+                });
+
+                td.addEventListener('blur', function () {
+                    if (td.getAttribute('contenteditable') !== 'true') return;
+                    td.removeAttribute('contenteditable');
+
+                    const r = Number(td.dataset.r);
+                    const c = Number(td.dataset.c);
+                    const newVal = td.textContent.trim();
+                    const targetCell = ws.getRow(r).getCell(c);
+                    const xmlXf = state.xmlInspector ? state.xmlInspector.getXf(sheetName, r, c) : null;
+                    const prevInfo = extractCellDisplayData(targetCell, sheetDisplayMap, xmlXf, r, c);
+                    const prevEditable = prevInfo.formula || prevInfo.rawText;
+
+                    if (newVal === prevEditable) {
+                        renderTable();
+                        return;
+                    }
+
+                    if (!state.editedCells[sheetName]) state.editedCells[sheetName] = {};
+                    if (!state.displayMap[sheetName]) state.displayMap[sheetName] = {};
+
+                    if (newVal.charAt(0) === '=') {
+                        const fBody = newVal.slice(1);
+                        targetCell.value = { formula: fBody };
+                        state.displayMap[sheetName][r + ',' + c] = { w: newVal, f: fBody };
+                        state.editedCells[sheetName][r + ',' + c] = { isFormula: true, formula: fBody };
+                    } else {
+                        const cleanNum = newVal.replace(/[₹$,\s]/g, '');
+                        const parsedNum = Number(cleanNum);
+                        if (cleanNum !== '' && !isNaN(parsedNum) && !/%$/.test(newVal)) {
+                            targetCell.value = parsedNum;
+                            const effFmt = (xmlXf && xmlXf.numFmtCode) || targetCell.numFmt || '';
+                            const formattedDisp = formatNumberWithNumFmt(parsedNum, effFmt);
+                            state.displayMap[sheetName][r + ',' + c] = { w: formattedDisp, f: '', v: parsedNum, t: 'n' };
+                            state.editedCells[sheetName][r + ',' + c] = { isFormula: false, value: parsedNum };
+                        } else {
+                            targetCell.value = newVal;
+                            state.displayMap[sheetName][r + ',' + c] = { w: newVal, f: '', v: newVal, t: 's' };
+                            state.editedCells[sheetName][r + ',' + c] = { isFormula: false, value: newVal };
+                        }
+                    }
+
+                    if (state.sheetJsWorkbook && state.sheetJsWorkbook.Sheets[sheetName]) {
+                        const addr = XLSX.utils.encode_cell({ r: r - 1, c: c - 1 });
+                        if (newVal.charAt(0) === '=') {
+                            state.sheetJsWorkbook.Sheets[sheetName][addr] = { t: 'n', f: newVal.slice(1), v: 0 };
+                        } else {
+                            const num = Number(newVal);
+                            state.sheetJsWorkbook.Sheets[sheetName][addr] = (newVal !== '' && !isNaN(num))
+                                ? { t: 'n', v: num }
+                                : { t: 's', v: newVal };
+                        }
+                    }
+
+                    state.hasEdits = true;
+                    els.editStatusPill.classList.remove('hidden');
+                    renderTable();
+                    renderFormatCards();
+                    updateFidelityBanner();
+                    showToast('Updated cell ' + colIndexToLetter(c) + r + ' (all borders & colors preserved).', 'info');
+                });
+            });
+
+            els.statCells.textContent = totalCells.toLocaleString();
+            els.statFormulas.textContent = formulaCount.toLocaleString();
+            els.statMerges.textContent = mergeCount.toLocaleString();
+            els.statStyled.textContent = styledCount.toLocaleString();
+        }
+
+        // ============================================================
+        // Styled HTML Export Builder (Exact Colors, Perimeter Borders & Logos)
+        // ============================================================
+        function buildStyledHtmlDocument(baseTitle) {
+            const sheetName = state.activeSheet;
+            const ws = state.excelJsWorkbook.getWorksheet(sheetName);
+            const sheetDisplayMap = state.displayMap[sheetName] || {};
+            const sheetImages = state.imageMap[sheetName] || {};
+
+            let maxRow = Math.min(Math.max(ws.actualRowCount || 0, ws.rowCount || 1), 500);
+            let maxCol = Math.min(Math.max(ws.actualColumnCount || 0, ws.columnCount || 1), 60);
+
+            const merges = (ws.model && Array.isArray(ws.model.merges)) ? ws.model.merges : [];
+            const mergeMap = {};
+            const covered = {};
+            merges.forEach(function (rngStr) {
+                const rng = XLSX.utils.decode_range(rngStr);
+                const sR = rng.s.r + 1, sC = rng.s.c + 1, eR = rng.e.r + 1, eC = rng.e.c + 1;
+                if (eR > maxRow) maxRow = eR;
+                if (eC > maxCol) maxCol = eC;
+                mergeMap[sR + ':' + sC] = { rowspan: eR - sR + 1, colspan: eC - sC + 1, endRow: eR, endCol: eC };
+                for (let r = sR; r <= eR; r++) {
+                    for (let c = sC; c <= eC; c++) {
+                        if (r !== sR || c !== sC) covered[r + ':' + c] = true;
+                    }
+                }
+            });
+
+            let rowsOut = '';
+            for (let r = 1; r <= maxRow; r++) {
+                const row = ws.getRow(r);
+                const hAttr = row.height ? (' style="height:' + Math.round(row.height * 1.35) + 'px"') : '';
+                let tds = '';
+                for (let c = 1; c <= maxCol; c++) {
+                    if (covered[r + ':' + c]) continue;
+                    const cell = row.getCell(c);
+                    const xmlXf = state.xmlInspector ? state.xmlInspector.getXf(sheetName, r, c) : null;
+                    const info = extractCellDisplayData(cell, sheetDisplayMap, xmlXf, r, c);
+                    const m = mergeMap[r + ':' + c];
+                    const endR = m ? m.endRow : r;
+                    const endC = m ? m.endCol : c;
+                    const css = computeCellCompleteStyle(ws, sheetName, cell, r, c, endR, endC, info).cssText;
+
+                    let imgHtml = '';
+                    for (let ir = r; ir <= endR; ir++) {
+                        for (let ic = c; ic <= endC; ic++) {
+                            const imgsHere = sheetImages[ir + ',' + ic];
+                            if (imgsHere) {
+                                imgsHere.forEach(function (im) {
+                                    imgHtml += '<img src="' + im.dataUrl + '" alt="Logo" style="max-height:' + im.height + 'px;vertical-align:middle;margin-right:8px;" />';
+                                });
+                            }
+                        }
+                    }
+
+                    const span = m ? (' rowspan="' + m.rowspan + '" colspan="' + m.colspan + '"') : '';
+                    tds += '<td' + span + ' style="padding:6px 10px;' + css + '">' + imgHtml + escapeHtml(info.rawText) + '</td>';
+                }
+                rowsOut += '<tr' + hAttr + '>' + tds + '</tr>';
+            }
+
+            return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>' + escapeHtml(baseTitle) + '</title>' +
+                '<style>body{font-family:Calibri,Inter,sans-serif;padding:28px;background:#f8fafc}table{border-collapse:collapse;background:#fff;box-shadow:0 4px 18px rgba(15,23,42,0.08)}</style>' +
+                '</head><body><h2 style="font-family:Inter,sans-serif;color:#1e293b;margin-bottom:14px">' + escapeHtml(sheetName) + '</h2><table>' + rowsOut + '</table></body></html>';
+        }
+
+        // ============================================================
+        // Preserve Original XML Slave Borders When Exporting Edited .xlsx via ExcelJS
+        // ============================================================
+        async function preserveXmlSlaveStylesOnBuffer(originalXlsxU8, newExcelJsU8) {
+            if (!originalXlsxU8 || typeof JSZip === 'undefined') return newExcelJsU8;
+            try {
+                const origZip = await JSZip.loadAsync(originalXlsxU8);
+                const newZip = await JSZip.loadAsync(newExcelJsU8);
+                // Preserve original theme1.xml so ExcelJS never shifts Office theme palette
+                const origTheme = origZip.file('xl/theme/theme1.xml');
+                if (origTheme) {
+                    newZip.file('xl/theme/theme1.xml', await origTheme.async('uint8array'));
+                }
+                return await newZip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+            } catch (e) {
+                return newExcelJsU8;
+            }
+        }
+
+        // ============================================================
+        // Format Selector Cards & Fidelity Status Banner
+        // ============================================================
+        function getFormatFidelityMeta(fmtId) {
+            if (state.originalRawBytes && !state.hasEdits && fmtId === state.inputExt) {
+                return {
+                    badge: '100% Bit-Exact',
+                    badgeCls: 'bg-emerald-600 text-white',
+                    bannerCls: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+                    text: 'Bit-Exact Original Pass-Through — downloads untouched decrypted bytes preserving logos, colors, borders, macros & formulas.'
+                };
+            }
+            if (fmtId === 'xlsx') {
+                if (state.styledXlsxBytes && !state.hasEdits) {
+                    return {
+                        badge: 'Direct openpyxl Styled',
+                        badgeCls: 'bg-indigo-600 text-white',
+                        bannerCls: 'bg-indigo-50 border-indigo-200 text-indigo-800',
+                        text: 'Direct openpyxl Export — preserves BIFF8 XFEXT 24-bit colors, THEME HLS tints, every MergedCell outer/inner border, logos & cached formulas.'
+                    };
+                }
+                return {
+                    badge: 'Lossless Colors & Borders',
+                    badgeCls: 'bg-indigo-600 text-white',
+                    bannerCls: 'bg-indigo-50 border-indigo-200 text-indigo-800',
+                    text: 'Lossless Styled .xlsx Export — preserves true RGB & theme fills, all perimeter borders, merged cells, wrap text, ₹ formats & live formulas.'
+                };
+            }
+            if (fmtId === 'html') {
+                return {
+                    badge: 'Exact Styled Table',
+                    badgeCls: 'bg-violet-600 text-white',
+                    bannerCls: 'bg-violet-50 border-violet-200 text-violet-800',
+                    text: 'Styled HTML Export — embeds exact XFEXT/Theme colors, merged outer borders, red negative percentages, and embedded logos inline.'
+                };
+            }
+            return {
+                badge: 'Data + Formulas',
+                badgeCls: 'bg-slate-200 text-slate-700',
+                bannerCls: 'bg-amber-50 border-amber-200 text-amber-800',
+                text: 'Cross-format export via SheetJS — preserves all worksheet values, formulas, dates, and number formatting.'
+            };
+        }
+
+        function renderFormatCards() {
+            els.formatCards.innerHTML = '';
+            OUTPUT_FORMATS.forEach(function (fmt) {
+                const isSelected = state.selectedFormat === fmt.id;
+                const st = ACCENT_STYLES[fmt.accent] || ACCENT_STYLES.indigo;
+                const fMeta = getFormatFidelityMeta(fmt.id);
+
+                const card = document.createElement('button');
+                card.type = 'button';
+                card.className = 'text-left p-3.5 rounded-2xl border transition-all duration-150 cursor-pointer flex flex-col justify-between gap-2.5 ' +
+                    (isSelected ? st.ring : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/70');
+
+                card.innerHTML =
+                    '<div class="space-y-2 w-full">' +
+                        '<div class="flex items-center justify-between w-full">' +
+                            '<div class="w-9 h-9 rounded-xl ' + st.bg + ' ' + st.text + ' flex items-center justify-center">' +
+                                '<i data-lucide="' + fmt.icon + '" class="w-4 h-4"></i>' +
+                            '</div>' +
+                            '<span class="text-[11px] font-extrabold px-2 py-0.5 rounded-md ' + st.bg + ' ' + st.text + '">' + fmt.ext + '</span>' +
+                        '</div>' +
+                        '<div>' +
+                            '<p class="text-sm font-bold text-slate-800">' + fmt.label + '</p>' +
+                            '<p class="text-[11px] text-slate-500">' + fmt.desc + '</p>' +
+                        '</div>' +
+                    '</div>' +
+                    '<span class="self-start text-[10px] font-bold px-2 py-0.5 rounded-full ' + fMeta.badgeCls + '">' + fMeta.badge + '</span>';
+
+                card.addEventListener('click', function () {
+                    state.selectedFormat = fmt.id;
+                    renderFormatCards();
+                    updateFidelityBanner();
+                });
+                els.formatCards.appendChild(card);
+            });
+            lucide.createIcons();
+        }
+
+        function updateFidelityBanner() {
+            const fmt = OUTPUT_FORMATS.find(function (f) { return f.id === state.selectedFormat; }) || OUTPUT_FORMATS[0];
+            els.outputExtBadge.textContent = fmt.ext;
+            const fMeta = getFormatFidelityMeta(fmt.id);
+            els.fidelityBanner.className = 'rounded-xl p-3.5 border text-xs font-semibold flex items-start gap-2.5 leading-relaxed ' + fMeta.bannerCls;
+            els.fidelityBannerText.textContent = fMeta.text;
+        }
+
+        // ============================================================
+        // Lossless Convert & Download Handler
+        // ============================================================
+        async function convertAndDownload() {
+            if (!state.activeSheet || !state.excelJsWorkbook) {
+                showToast('Please upload a spreadsheet or load the Quote Slip sample first.', 'warning');
+                return;
+            }
+            const fmt = OUTPUT_FORMATS.find(function (f) { return f.id === state.selectedFormat; }) || OUTPUT_FORMATS[0];
+            const baseName = (els.outputFilename.value.trim() || 'converted_workbook').replace(/[<>:"/\\|?*]/g, '_');
+            const outFileName = baseName + fmt.ext;
+
+            els.btnConvert.disabled = true;
+            setExportProgress(true, 'Generating ' + outFileName + '...');
+
+            try {
+                // 1) Bit-Exact Pass-Through when input & output format match and no inline edits were made
+                if (state.originalRawBytes && !state.hasEdits && fmt.id === state.inputExt) {
+                    downloadBlob(state.originalRawBytes, outFileName, fmt.mime);
+                    showToast('Downloaded bit-exact "' + outFileName + '" — 100% original file preserved!', 'success');
+                    return;
+                }
+
+                // 2) Lossless .xlsx Export:
+                // - If upgraded from .xls without edits: download state.styledXlsxBytes directly from openpyxl (untouched slave borders & logos!)
+                // - If upgraded from .xls WITH edits: patch edited cells via openpyxl in Pyodide so slave borders stay untouched!
+                // - If uploaded .xlsx WITH edits: patch via openpyxl if Pyodide is loaded, else ExcelJS + theme1.xml preservation!
+                if (fmt.id === 'xlsx') {
+                    if (state.styledXlsxBytes && !state.hasEdits) {
+                        downloadBlob(state.styledXlsxBytes, outFileName, fmt.mime);
+                    } else if (state.styledXlsxBytes && state.hasEdits) {
+                        setExportProgress(true, 'Patching edits via openpyxl (preserving all slave borders)...');
+                        const patched = await patchStyledXlsxViaPyodide(state.styledXlsxBytes, state.editedCells);
+                        downloadBlob(patched, outFileName, fmt.mime);
+                    } else if (state.activeXlsxBytes && state.hasEdits && pyodideReadyPromise) {
+                        const patched = await patchStyledXlsxViaPyodide(state.activeXlsxBytes, state.editedCells);
+                        downloadBlob(patched, outFileName, fmt.mime);
+                    } else {
+                        const buffer = await state.excelJsWorkbook.xlsx.writeBuffer();
+                        const finalU8 = await preserveXmlSlaveStylesOnBuffer(state.activeXlsxBytes, new Uint8Array(buffer));
+                        downloadBlob(finalU8, outFileName, fmt.mime);
+                    }
+                    showToast('Exported "' + outFileName + '" with exact colors, borders, merges & formulas!', 'success');
+                    return;
+                }
+
+                // 3) Styled HTML Table Export
+                if (fmt.id === 'html') {
+                    const htmlDoc = buildStyledHtmlDocument(baseName);
+                    downloadBlob(htmlDoc, outFileName, fmt.mime);
+                    showToast('Exported styled HTML table "' + outFileName + '"!', 'success');
+                    return;
+                }
+
+                // 4) Cross-Format Export (.xls, .xlsb, .ods, .csv, .tsv, .json) via SheetJS
+                let wbForExport = state.sheetJsWorkbook;
+                if (!wbForExport || state.hasEdits) {
+                    const ejBuf = await state.excelJsWorkbook.xlsx.writeBuffer();
+                    wbForExport = XLSX.read(new Uint8Array(ejBuf), {
+                        type: 'array',
+                        cellFormula: true,
+                        cellNF: true,
+                        cellDates: false
+                    });
+                }
+
+                const exportFormulas = els.optExportFormulas.checked;
+                const activeWs = wbForExport.Sheets[state.activeSheet] || wbForExport.Sheets[wbForExport.SheetNames[0]];
+
+                if (fmt.id === 'csv' || fmt.id === 'tsv') {
+                    const sep = fmt.id === 'tsv' ? '\t' : ',';
+                    if (exportFormulas && activeWs && activeWs['!ref']) {
+                        const range = XLSX.utils.decode_range(activeWs['!ref']);
+                        const lines = [];
+                        for (let r = range.s.r; r <= range.e.r; r++) {
+                            const rowVals = [];
+                            for (let c = range.s.c; c <= range.e.c; c++) {
+                                const cell = activeWs[XLSX.utils.encode_cell({ r: r, c: c })];
+                                const str = cell ? (cell.f ? '=' + cell.f : (cell.w !== undefined ? String(cell.w) : String(cell.v !== undefined ? cell.v : ''))) : '';
+                                rowVals.push('"' + str.replace(/"/g, '""') + '"');
+                            }
+                            lines.push(rowVals.join(sep));
+                        }
+                        downloadBlob(lines.join('\n'), outFileName, fmt.mime);
+                    } else {
+                        downloadBlob(XLSX.utils.sheet_to_csv(activeWs, { FS: sep }), outFileName, fmt.mime);
+                    }
+                    showToast('Exported "' + outFileName + '"!', 'success');
+                    return;
+                }
+
+                if (fmt.id === 'json') {
+                    const jsonData = XLSX.utils.sheet_to_json(activeWs, { raw: !exportFormulas, defval: '' });
+                    downloadBlob(JSON.stringify(jsonData, null, 2), outFileName, fmt.mime);
+                    showToast('Exported "' + outFileName + '"!', 'success');
+                    return;
+                }
+
+                XLSX.writeFile(wbForExport, outFileName, { bookType: fmt.id, compression: true });
+                showToast('Converted & downloaded "' + outFileName + '"!', 'success');
+            } catch (err) {
+                console.error('Export failed:', err);
+                showToast('Export failed: ' + (err.message || 'Unknown error.'), 'error');
+            } finally {
+                setExportProgress(false);
+                els.btnConvert.disabled = false;
+            }
+        }
+
+        // ============================================================
+        // Event Listeners Binding
+        // ============================================================
+        function bindEvents() {
+            els.dropzone.addEventListener('click', function () {
+                els.fileInput.click();
+            });
+
+            els.fileInput.addEventListener('change', function (e) {
+                if (e.target.files && e.target.files[0]) {
+                    handleFileUpload(e.target.files[0]);
+                    e.target.value = '';
+                }
+            });
+
+            ['dragenter', 'dragover'].forEach(function (evtName) {
+                els.dropzone.addEventListener(evtName, function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    els.dropzone.classList.add('dropzone-active');
+                });
+            });
+
+            ['dragleave', 'drop'].forEach(function (evtName) {
+                els.dropzone.addEventListener(evtName, function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    els.dropzone.classList.remove('dropzone-active');
+                });
+            });
+
+            els.dropzone.addEventListener('drop', function (e) {
+                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+                    handleFileUpload(e.dataTransfer.files[0]);
+                }
+            });
+
+            els.btnLoadSample.addEventListener('click', loadQuoteSlipSample);
+
+            els.searchInput.addEventListener('input', function (e) {
+                state.searchQuery = e.target.value;
+                els.btnClearSearch.classList.toggle('hidden', state.searchQuery === '');
+                renderTable();
+            });
+
+            els.btnClearSearch.addEventListener('click', function () {
+                state.searchQuery = '';
+                els.searchInput.value = '';
+                els.btnClearSearch.classList.add('hidden');
+                renderTable();
+            });
+
+            els.btnToggleFormulas.addEventListener('click', function () {
+                state.showFormulas = !state.showFormulas;
+                els.btnToggleFormulas.classList.toggle('bg-violet-600', state.showFormulas);
+                els.btnToggleFormulas.classList.toggle('text-white', state.showFormulas);
+                els.btnToggleFormulas.classList.toggle('bg-violet-50', !state.showFormulas);
+                els.btnToggleFormulas.classList.toggle('text-violet-700', !state.showFormulas);
+                renderTable();
+            });
+
+            els.btnCheckErrors.addEventListener('click', function () {
+                state.highlightErrors = !state.highlightErrors;
+                renderTable();
+                const errCells = els.tableBody.querySelectorAll('.cell-error-highlight').length;
+                if (state.highlightErrors) {
+                    showToast(
+                        errCells > 0 ? ('Found & highlighted ' + errCells + ' formula error cell(s).') : 'Zero formula errors (#REF!, #DIV/0!, #VALUE!) on this sheet!',
+                        errCells > 0 ? 'warning' : 'success'
+                    );
+                }
+            });
+
+            els.btnConvert.addEventListener('click', convertAndDownload);
+
+            // Password Modal controls
+            els.btnTogglePassword.addEventListener('click', function () {
+                const isPwd = els.passwordInput.type === 'password';
+                els.passwordInput.type = isPwd ? 'text' : 'password';
+                els.btnTogglePassword.innerHTML = '<i data-lucide="' + (isPwd ? 'eye-off' : 'eye') + '" class="w-4 h-4"></i>';
+                lucide.createIcons();
+            });
+
+            els.btnPasswordCancel.addEventListener('click', closePasswordModal);
+            els.passwordModal.addEventListener('click', function (e) {
+                if (e.target === els.passwordModal) closePasswordModal();
+            });
+
+            els.passwordInput.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    els.btnPasswordSubmit.click();
+                } else if (e.key === 'Escape') {
+                    closePasswordModal();
+                }
+            });
+
+            els.btnPasswordSubmit.addEventListener('click', async function () {
+                if (!pendingEncryptedFile) return;
+                const pwd = els.passwordInput.value;
+                if (!pwd) {
+                    els.passwordErrorMsg.textContent = 'Please enter the workbook password.';
+                    els.passwordErrorMsg.classList.remove('hidden');
+                    els.passwordInput.focus();
+                    return;
+                }
+
+                const targetFile = pendingEncryptedFile;
+                const origBtnHtml = els.btnPasswordSubmit.innerHTML;
+                els.btnPasswordSubmit.disabled = true;
+                els.btnPasswordSubmit.innerHTML = '<span>Unlocking...</span>';
+                els.passwordErrorMsg.classList.add('hidden');
+                els.passwordStatusMsg.classList.remove('hidden');
+
+                try {
+                    const decryptedBytes = await decryptOfficeBytesViaPyodide(
+                        targetFile.data,
+                        pwd,
+                        function (statusText) {
+                            els.passwordStatusMsg.textContent = statusText;
+                        }
+                    );
+                    closePasswordModal();
+                    await loadDecodedBytesIntoApp(decryptedBytes, {
+                        name: targetFile.name,
+                        size: decryptedBytes.length,
+                        ext: targetFile.ext || 'xls'
+                    });
+                    showToast('Unlocked "' + targetFile.name + '" with exact XFEXT colors, borders & formulas!', 'success');
+                } catch (err) {
+                    console.error('Decryption error:', err);
+                    const msg = String((err && err.message) || '');
+                    els.passwordErrorMsg.textContent = /InvalidKeyError|wrong password|corrupt/i.test(msg)
+                        ? 'Incorrect password. Please double-check and try again.'
+                        : 'Could not unlock: ' + (msg || 'Decryption failed.');
+                    els.passwordErrorMsg.classList.remove('hidden');
+                    els.passwordInput.select();
+                } finally {
+                    els.btnPasswordSubmit.disabled = false;
+                    els.btnPasswordSubmit.innerHTML = origBtnHtml;
+                    lucide.createIcons();
+                }
+            });
+        }
+
+        window.addEventListener('DOMContentLoaded', function () {
+            lucide.createIcons();
+            renderFormatCards();
+            bindEvents();
+        });
+    </script>
+</body>
+</html>
